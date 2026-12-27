@@ -262,7 +262,7 @@ class Recorder:
             self.snap(frame, event, arg, note)
         except Exception as e:                             # our fault, not the program's: say so and stop
             self.stop(f"Stepframe could not record this step ({type(e).__name__}: {e}). This is a bug in Stepframe, not in your program.", "error")
-        if len(self.steps) >= self.max_steps: self.stop(f"Stopped at the {self.max_steps:,} step limit. Raise it next to the Run button.")
+        if len(self.steps) >= self.max_steps: self.stop(f"Stopped after {self.max_steps:,} steps.")
         elif real_time() > self.deadline: self.stop(f"Stopped after {self.limit} seconds.")
         elif self.out.tell() > 8 << 20: self.stop("Stopped: the program printed more than 8 MB.")
         try: sys.setrecursionlimit(limit)

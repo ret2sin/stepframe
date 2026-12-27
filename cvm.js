@@ -1498,10 +1498,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return;
       }
       record(line);
-      if (steps.length >= maxSteps)
-        throw new Limit(
-          `Stopped at the ${maxSteps.toLocaleString("en-US")} step limit. Raise it next to the Run button.`,
-        );
+      if (steps.length >= maxSteps) throw new Limit(`Stopped after ${maxSteps.toLocaleString("en-US")} steps.`);
       if (!(steps.length & 255) && Date.now() > deadline) throw new Limit(`Stopped after ${secs} seconds.`);
       if (traceCost > 6e8)
         throw new Limit(`Stopped after ${steps.length} steps: the recording is too large for the browser.`);

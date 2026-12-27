@@ -28,7 +28,7 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 - **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,435 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 181 of the others use features it does not support, and 44 fail, mostly over features only GCC has.
 - Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported in C.
 - Python is CPython 3.14 with the standard library only, so there is no numpy. Its first load is about 15 MB.
-- A run stops after 50,000 steps or 20 seconds, and C functions can be about 1,000 calls deep in Chrome.
+- A run stops after 5,000 steps, and you can let it go on to 50,000. It also stops after 20 seconds. C functions can be about 1,000 calls deep in Chrome.
 
 If a result differs from what gcc or Python gives, please [open an issue](https://github.com/ret2sin/stepframe/issues/new).
 

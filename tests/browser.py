@@ -18,7 +18,7 @@ def check(name, ok, detail=""):
     if not ok: failed.append(name)
 
 def idle(page):
-    page.wait_for_function("() => document.querySelector('#run').textContent === 'Run'", timeout=120000)
+    page.wait_for_function("() => !job && document.querySelector('#run').textContent === 'Run'", timeout=120000)
     page.wait_for_timeout(100)
 
 def link(data):
@@ -53,6 +53,11 @@ with sync_playwright() as p:
         asked = page.inner_text(".ask")
         for text in ("4", "5"): page.fill("#answer", text); page.keyboard.press("Enter"); idle(page); page.evaluate("go(1e9)")
         check(f"{lang}: the program stops and asks for input", "two?" in asked and page.inner_text("#out").strip() == "two? 4\n5\n9", page.inner_text("#out"))
+
+    for lang, source in (("c", "int main(void) {\n    int n = 0;\n    while (n < 4000) n++;\n    return 0;\n}\n"), ("python", "n = 0\nwhile n < 4000:\n    n += 1\n")):
+        page.click(f"[data-l={lang}]"); page.evaluate("s => { replaceCode(s, 'x'); run(); }", source); idle(page); page.evaluate("go(1e9)")
+        first = page.inner_text("#pos"); page.click(".further button"); idle(page)
+        check(f"{lang}: a long run goes on when asked", first == "Step 5,000 of 5,000+" and page.evaluate("at") == 4999 and page.evaluate("T.end.k") == "exit", f"{first}, then {page.inner_text('#pos')}")
 
     page.click("[data-l=c]"); page.select_option("#examples", "1"); idle(page)
     page.select_option("#speed", "30"); page.click("#play"); page.wait_for_function("() => at === T.steps.length - 1", timeout=20000); page.wait_for_timeout(100)

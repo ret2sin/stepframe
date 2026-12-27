@@ -31,6 +31,8 @@ const store = {
   },
 };
 const LIMIT = 20; // seconds a program may run
+const STEPS = 5000, // steps recorded at first
+  MOST = 50000; // and at most, when the reader asks for more
 const VERSION = "1.0.0",
   REPO = "https://github.com/ret2sin/stepframe";
 
@@ -485,8 +487,12 @@ function ask(worker, msg, secs) {
         missing: !e.message,
       });
     };
-    worker.onmessageerror = () =>
-      end({ compile: "The recording is too large for this browser. Lower the step limit and run again." });
+    worker.onmessageerror = () => {
+      cap = Math.max(10, Math.round(cap / 2));
+      end({
+        compile: `The recording is too large for this browser. Press Run to try again with ${plural(cap, "step")}.`,
+      });
+    };
     worker.onmessage = (e) => {
       const d = e.data;
       if (d.idle) worker.idle = true;
@@ -599,7 +605,9 @@ let next = null;
 let typed = [], // the lines typed so far
   ended = false, // no more input will come
   earlier = [], // what was typed last time, offered again
-  began = 0; // the time of day the program sees
+  began = 0, // the time of day the program sees
+  cap = STEPS; // how many steps to record
+const cut = () => !!T && T.end.k === "limit" && T.steps.length >= T.cap; // stopped only because of `cap`
 const waiting = () => !!T && T.end.k === "input" && at === T.steps.length - 1;
 
 const lines = (text) => (text ? text.replace(/\n$/, "").split("\n") : []);
@@ -631,7 +639,7 @@ async function run(quietly, { given, again, to = 0 } = {}) {
     stdin: typed.map((l) => l + "\n").join(""),
     open: !ended,
     now: began,
-    steps: clamp(+$("#max").value || 5000, 10, 50000),
+    steps: cap,
     secs: LIMIT,
   };
   let r;
@@ -659,6 +667,7 @@ async function run(quietly, { given, again, to = 0 } = {}) {
     return controls();
   }
   T = r;
+  T.cap = msg.steps;
   T.outb = typeof T.out === "string" ? Uint8Array.from(atob(T.out), (c) => c.charCodeAt(0)) : T.out;
   /* the step whose next line asks for input: an extra step after it may only show the question */
   T.ask = T.end.k === "input" ? T.steps.length - (T.steps.at(-1).e === "input" ? 2 : 1) : -1;
@@ -673,6 +682,13 @@ async function run(quietly, { given, again, to = 0 } = {}) {
       block: "start",
       behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth",
     });
+}
+/* Runs the same program again with room for more steps, and stays at the step where the recording had stopped. */
+async function longer(to) {
+  if (job || !cut()) return;
+  cap = to;
+  await run(true, { again: true, to: at });
+  $("#go-next").focus({ preventScroll: true });
 }
 /* text: what was typed, one or more lines. Without text, the input ends here. */
 async function answer(text) {
@@ -726,9 +742,14 @@ function findStop(dir) {
 function controls() {
   const n = T ? T.steps.length : 0,
     more = !!T && T.end.k === "input",
+    part = !!T && T.end.k === "limit",
     sl = $("#sl");
-  $("#pos").textContent = n ? `Step ${num(at + 1)} of ${num(n)}${more ? "+" : ""}` : "";
-  $("#pos").title = more ? "There is more to come: the program will stop and ask for input." : "";
+  $("#pos").textContent = n ? `Step ${num(at + 1)} of ${num(n)}${more || part ? "+" : ""}` : "";
+  $("#pos").title = more
+    ? "There is more to come: the program will stop and ask for input."
+    : part
+      ? "The program had not finished when the run was stopped."
+      : "";
   sl.max = Math.max(0, n - 1);
   sl.value = at;
   sl.disabled = !n;
@@ -874,12 +895,27 @@ function askNow() {
   if (r.top < 0 || r.bottom > innerHeight - 150)
     box.closest("form").scrollIntoView({ block: "center", behavior: flow.calm.matches ? "auto" : "smooth" });
 }
+/* The program has more steps than were recorded: offers to record more. */
+function further(text) {
+  const p = el("p", "further", text + " "),
+    to = T.cap < STEPS ? STEPS : T.cap < 20000 ? T.cap * 2 : MOST;
+  if (T.cap >= MOST)
+    p.append(
+      "That is the most Stepframe records. If the program should have ended by now, look for a loop that never stops.",
+    );
+  else {
+    const b = el("button", "", `Keep going to ${num(to)} steps`);
+    b.onclick = () => longer(to);
+    p.append(b);
+  }
+  return p;
+}
 function messages(s, last) {
   const parts = [...greeting(), ...(s.n || []).map((m) => ["p", "note", m])],
     E = T.end;
   if (last && E.k === "input") parts.push(question(s));
   else if (last) {
-    parts.push(["p", /crash|error/.test(E.k) ? "bad" : "", E.m]);
+    parts.push(cut() ? further(E.m) : ["p", /crash|error/.test(E.k) ? "bad" : "", E.m]);
     if (/bug in Stepframe/.test(E.m)) parts.push(bugNote());
     if (E.hint) parts.push(["p", "", E.hint]);
     else if (E.starved && E.k === "limit")
@@ -2198,6 +2234,7 @@ function keep(old, now) {
 }
 function setLang(l, keep) {
   lang = l;
+  cap = STEPS;
   store.set("lang", l);
   for (const b of $$("[data-l]")) b.setAttribute("aria-pressed", b.dataset.l === l);
   listExamples();
@@ -2237,6 +2274,7 @@ function replaceCode(text, name) {
   const old = code.value,
     touch = matchMedia("(pointer:coarse)").matches;
   job?.cancel?.();
+  cap = STEPS;
   if (old !== text) {
     if (!touch && text.length < 20000) {
       code.focus();
@@ -2304,11 +2342,6 @@ $("#mode").onchange = (e) => {
   mode = e.target.value;
   store.set("mode." + lang, mode);
   draw();
-};
-$("#max").value = store.get("max", "5000");
-$("#max").onchange = (e) => {
-  e.target.value = clamp(Math.round(+e.target.value) || 5000, 10, 50000);
-  store.set("max", e.target.value);
 };
 earlier = lines(store.get("stdin", ""));
 $("#open").onclick = () => $("#file").click();
@@ -2548,7 +2581,7 @@ async function makeLink() {
   if (typed.length) d.i = typed.map((l) => l + "\n").join("");
   if (ended) d.e = 1;
   if (T && !$("#stage").classList.contains("old")) d.s = at;
-  if (+$("#max").value !== 5000) d.m = +$("#max").value;
+  if (cap !== STEPS) d.m = cap;
   const raw = new TextEncoder().encode(JSON.stringify(d));
   if (raw.length > MAXLINK) throw new Error("too large");
   const b = await squeeze(raw, new CompressionStream("deflate-raw"));
@@ -2573,7 +2606,7 @@ async function readLink(s) {
       i: typeof d.i === "string" ? d.i.replace(/\r\n?/g, "\n") : "",
       e: d.e === 1,
       s: Number.isInteger(d.s) ? d.s : 0,
-      m: Number.isInteger(d.m) ? clamp(d.m, 10, 50000) : 5000,
+      m: Number.isInteger(d.m) ? clamp(d.m, 10, MOST) : STEPS,
     };
   } catch {
     return null;
@@ -2598,7 +2631,7 @@ async function openLink() {
   ed.scrollTop = 0;
   paint();
   clear();
-  $("#max").value = d.m;
+  cap = d.m;
   hello = store.get("met") ? "link" : "link-fresh";
   store.set("met", "1");
   const start = () => run(true, { given: { typed: lines(d.i), ended: d.e }, to: d.s });

@@ -181,15 +181,6 @@ h1 {
   color: var(--ink);
   border-color: var(--ink);
 }
-header label {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  color: var(--dim);
-}
-#max {
-  width: 84px;
-}
 #examples {
   max-width: 130px;
 }
@@ -825,6 +816,9 @@ main {
   padding: 6px 10px;
   margin: 0 0 4px;
 }
+#msg .further button {
+  margin-left: 6px;
+}
 #msg a {
   color: var(--ptr);
 }
@@ -855,6 +849,24 @@ main {
 }
 
 /* drawing */
+#memh {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px 0 12px;
+  color: var(--dim);
+  font-size: 13px;
+}
+#memh h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+}
+#mode {
+  min-height: 28px;
+  padding: 2px 6px;
+}
 #view {
   flex: 1;
   overflow: auto;
@@ -1259,6 +1271,11 @@ kbd {
     border-radius: 4px;
     max-height: none;
   }
+  #memh {
+    order: 4;
+    padding: 0;
+    margin-bottom: -6px;
+  }
   #view {
     order: 4;
     flex: none;
@@ -1369,6 +1386,9 @@ kbd {
   #theme {
     width: 44px;
   }
+  #mode {
+    min-height: 40px;
+  }
   #sl {
     height: 44px;
   }
@@ -1431,10 +1451,8 @@ kbd {
   <select id="examples" aria-label="Load an example"></select>
   <button id="open" class="opt">Open file</button><input id="file" type="file" accept=".c,.h,.py,.txt" hidden aria-label="Open file">
   <div id="shareit" class="opt"><button id="share" aria-expanded="false" aria-controls="sharebox">Share</button><div id="sharebox" hidden><input type="text" id="link" readonly aria-label="Share link"><p id="shared" role="status"></p></div></div>
-  <button id="more" aria-expanded="false">Options</button>
-  <label class="push opt" for="max">Step limit <input id="max" type="number" min="10" max="50000" step="1000" value="5000"></label>
-  <select id="mode" class="opt" aria-label="What to show for each value"></select>
-  <button id="help">Help</button>
+  <button id="more" aria-expanded="false">More</button>
+  <button id="help" class="push">Help</button>
   <button id="theme"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><mask id="moon"><rect x="-6" y="-6" width="36" height="36" fill="#fff"/><circle class="bite" cx="26" cy="2" r="7.5" fill="#000"/></mask>
     <g mask="url(#moon)"><circle class="disc" cx="12" cy="12" r="5"/></g><path class="rays" d="M12 1.5v2.5M12 20v2.5M1.5 12h2.5M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg></button>
 </header>
@@ -1457,6 +1475,7 @@ kbd {
       <input type="range" id="sl" min="0" max="0" value="0" aria-label="Step"><span id="now"></span><span id="pos"></span>
     </div>
     <div id="msg" role="status"></div>
+    <div id="memh"><h2>Memory</h2><label for="mode">Show</label><select id="mode"></select></div>
     <div id="view" tabindex="0" role="region" aria-label="Memory at this step"><div id="stage"></div></div>
     <div id="peek" hidden></div>
   </section>
@@ -1481,7 +1500,7 @@ kbd {
   <h3>Python</h3>
   <p>Python is CPython 3.14, compiled for browsers by Pyodide. It has the standard library, but not packages such as numpy. <code>sleep()</code> returns at once. Threads, other processes and the network do not work here.</p>
   <h3>Limits</h3>
-  <p>A run stops after 50,000 steps or 20 seconds. Code can be as long as you like. Functions can be about 1,000 calls deep. For C arrays the first 16 MB are kept, and for Python lists the first 65,536 items.</p>
+  <p>A run stops after 5,000 steps, and you can let it go on to 50,000. It also stops after 20 seconds. Code can be as long as you like. Functions can be about 1,000 calls deep. For C arrays the first 16 MB are kept, and for Python lists the first 65,536 items.</p>
   <h3>Privacy</h3>
   <p>Your code runs in this browser and is not sent anywhere. It is kept in this browser’s storage so that it is here when you come back. A share link holds the code itself, so anyone who has the link can read it.</p>
   <h3>Found a mistake?</h3>
@@ -1489,7 +1508,7 @@ kbd {
   <h3>Credits</h3>
   <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0) and <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
 </dialog>
-<script src="examples.js?v=26d2406f0f"></script>
-<script src="app.js?v=26d2406f0f"></script>
+<script src="examples.js?v=7b1ee97a8c"></script>
+<script src="app.js?v=7b1ee97a8c"></script>
 </body>
 </html>
