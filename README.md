@@ -17,19 +17,20 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 
 - **Large arrays stay readable.** They wrap into numbered rows and scroll in place, and you can jump to any index.
 - **There is no limit on the length of your code.** A program of 1 MB still runs.
-- **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. When a return address is overwritten, you see it happen. Variables sit on the stack in the order that gcc gives them with `-O0 -fno-stack-protector`, so an overflow, or a format string such as `%8$p`, reaches the same things. The whole layout was the same for 1,050 of 1,200 random functions compared with gcc 13.
+- **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. It also warns where gcc would stop, as with a missing `#include`, and where C gives no fixed result, as in `i = i++ + ++i`. When a return address is overwritten, you see it happen. Variables sit on the stack in the order that gcc gives them with `-O0 -fno-stack-protector`, so an overflow, or a format string such as `%8$p`, reaches the same things. The whole layout was the same for 1,050 of 1,200 random functions compared with gcc 13.
 - **Every value has a history.** Click one to see each time it changed, and jump to the step that did it.
 - **Data keeps its shape.** A linked list is a row, a tree branches out from its root, and the chains of a hash table are rows beside it. Boxes stay where they are while the program changes the arrows between them, and arrows go around boxes, not over them. Point at a pointer or an object to pick out its arrows.
 - **You can see raw memory.** C values can be shown with their addresses, or byte by byte.
 - **It asks when the program asks.** At `scanf` or `input()` the program stops, and you type the answer.
 - **It plays by itself.** Press Play, choose a speed, and set breakpoints to stop at. **Over** runs a call without showing its steps, and **Out** goes on until the function has returned.
 - **Arguments** for `main` or `sys.argv` have a box of their own, which is there when the code looks at them.
+- **Open and save files.** Ctrl+S saves the program under its own name.
 - **Share links** hold the program, its input and the current step. The code is inside the link, so nothing is stored anywhere.
 - **It fits in your own page.** Share also copies a frame for a course page or a blog, with the program ready to step through.
 
 ## What it does not do
 
-- **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,438 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 178 of the others use features it does not support, and 44 fail, mostly over features only GCC has.
+- **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,439 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 178 of the others use features it does not support, and 43 fail, mostly over features only GCC has.
 - Threads, `fork`, sockets, inline assembly, complex numbers and wide strings are not supported in C. `system()` and `exec` print what they would have run. Signals work when the program sends them itself, and sleeping takes no time.
 - Python is CPython 3.14 with the standard library and numpy, and no other packages. Its first load is about 15 MB, and numpy is another 3 MB for programs that import it. As on any 32-bit system, numpy's integers have 32 bits unless you ask for 64.
 - A run stops after 5,000 steps, and you can let it go on to 50,000. It also stops after 20 seconds. C functions can be about 1,000 calls deep in Chrome.
@@ -63,7 +64,7 @@ Then open http://localhost:8000.
 
 Both engines run in a web worker and record the whole run first, which is why you can step backwards.
 
-A share link can hold anyone's program, so the Python worker loses its access to the network and to the site's storage before any program runs. The C engine never has access to either.
+A share link can hold anyone's program, and Python can reach the browser's JavaScript. Three things keep such a program contained: the page's Content-Security-Policy blocks every other site, the worker gives up its network and storage functions before any program runs, and an unrelated program gets a new worker, so nothing left behind can see it. The C engine is an interpreter with no way to reach the browser.
 
 ## Tests
 

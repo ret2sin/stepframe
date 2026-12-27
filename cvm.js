@@ -46,6 +46,7 @@ class Limit extends Error {}
 
 /* ---------- lexer and preprocessor ---------- */
 const PUNCT = /^(?:\.\.\.|<<=|>>=|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[-+*\/%&|^]=|##|[-+*\/%&|^~!<>=?:;,.()[\]{}#])/;
+const DIGRAPHS = { "<%": "{", "%>": "}", "<:": "[", ":>": "]", "%:": "#" };
 const NUM =
   /^(?:0[xX][\da-fA-F']*(?:\.[\da-fA-F]*)?(?:[pP][-+]?\d+)?|0[bB][01']+|(?:\d[\d']*\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)[uUlLfF]*/;
 const ESCS = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11, e: 27, "\\": 92, "'": 39, '"': 34, "?": 63 };
@@ -86,7 +87,9 @@ function lex(src) {
     l = 1,
     ls = 0,
     sp = false;
-  const n = src.length;
+  const n = src.length,
+    /* where the next line starts, if the line ends with a backslash at j */
+    joined = (j) => (src[j] !== "\\" ? 0 : src[j + 1] === "\n" ? j + 2 : src.startsWith("\r\n", j + 1) ? j + 3 : 0);
   while (i < n) {
     const c = src[i];
     if (c === "\n") {
@@ -97,8 +100,8 @@ function lex(src) {
       sp = false;
       continue;
     }
-    if (c === "\\" && /^\\\r?\n/.test(src.slice(i, i + 3))) {
-      i = src.indexOf("\n", i) + 1;
+    if (joined(i)) {
+      i = joined(i);
       l++;
       ls = i;
       continue;
@@ -109,7 +112,11 @@ function lex(src) {
       continue;
     }
     if (c === "/" && src[i + 1] === "/") {
-      while (i < n && src[i] !== "\n") i++;
+      while (i < n && src[i] !== "\n") {
+        const j = joined(i);
+        if (j) ((i = j), l++, (ls = i));
+        else i++;
+      }
       continue;
     }
     if (c === "/" && src[i + 1] === "*") {
@@ -147,12 +154,30 @@ function lex(src) {
       const bad = /^\w+/.exec(src.slice(i + m[0].length, i + m[0].length + 20));
       if (bad) throw new CErr(`invalid suffix "${bad[0]}" on integer constant`, t);
     } else if (c === '"' || c === "'") {
-      let j = i + 1;
-      while (j < n && src[j] !== c && src[j] !== "\n") j += src[j] === "\\" ? 2 : 1;
+      let j = i + 1,
+        from = i,
+        s = "";
+      while (j < n && src[j] !== c && src[j] !== "\n") {
+        const k = joined(j);
+        if (k) {
+          s += src.slice(from, j);
+          j = from = k;
+          l++;
+          ls = k;
+        } else j += src[j] === "\\" ? 2 : 1;
+      }
       if (src[j] !== c) throw new CErr(`missing terminating ${c} character`, t);
       t.k = c === '"' ? "str" : "chr";
-      t.s = src.slice(i, j + 1);
-      m = [t.s];
+      t.s = s + src.slice(from, j + 1);
+      out.push(t);
+      i = j + 1;
+      continue;
+    } else if ((m = DIGRAPHS[src.slice(i, i + 2)])) {
+      t.k = "p";
+      t.s = m;
+      out.push(t);
+      i += 2;
+      continue;
     } else if ((m = PUNCT.exec(src.slice(i, i + 3)))) {
       t.k = "p";
       t.s = m[0];
@@ -167,7 +192,7 @@ const HEADERS = {
   "stdio.h":
     "printf fprintf sprintf snprintf vprintf vfprintf vsprintf vsnprintf scanf fscanf sscanf fopen fclose fseek ftell rewind remove puts putchar putc fputc fputs getchar getc fgetc fgets gets getline ungetc fileno fflush perror fwrite fread feof ferror setbuf setvbuf",
   "stdlib.h":
-    "malloc calloc realloc free exit abort atoi atol atoll atof strtol strtoll strtoul strtoull strtod rand srand qsort bsearch abs labs llabs aligned_alloc getenv system atexit div ldiv lldiv",
+    "malloc calloc realloc free exit abort atoi atol atoll atof strtol strtoll strtoul strtoull strtod rand srand random srandom qsort bsearch abs labs llabs aligned_alloc getenv system atexit div ldiv lldiv",
   "string.h":
     "strlen strnlen strcpy strncpy strcat strncat strcmp strncmp strcasecmp strncasecmp strchr strrchr strstr strtok strtok_r strdup strndup memcpy memmove memset memcmp memchr strspn strcspn strpbrk strerror stpcpy",
   "strings.h": "strcasecmp strncasecmp bzero",
@@ -205,6 +230,42 @@ const HEADERS = {
 const HDR_OF = {};
 for (const h in HEADERS) for (const f of HEADERS[h].split(" ")) if (f && !HDR_OF[f]) HDR_OF[f] = h;
 for (const f of HEADERS["math.h"].split(" ")) HDR_OF[f + "f"] ??= "math.h";
+/* The constants and types that each header gives with gcc on Linux. gcc names the first one here that has the name. */
+const NAMES = {
+  "stddef.h": "NULL offsetof size_t ptrdiff_t wchar_t max_align_t",
+  "stdint.h":
+    "SIZE_MAX INT8_MIN INT8_MAX UINT8_MAX INT16_MIN INT16_MAX UINT16_MAX INT32_MIN INT32_MAX UINT32_MAX INT64_MIN INT64_MAX UINT64_MAX INTPTR_MAX UINTPTR_MAX UINT64_C INT64_C UINT32_C int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t intmax_t uintmax_t int_fast32_t uint_fast32_t int_least32_t uint_least32_t",
+  "inttypes.h":
+    "SIZE_MAX INT8_MIN INT8_MAX UINT8_MAX INT16_MIN INT16_MAX UINT16_MAX INT32_MIN INT32_MAX UINT32_MAX INT64_MIN INT64_MAX UINT64_MAX INTPTR_MAX UINTPTR_MAX UINT64_C INT64_C UINT32_C PRId8 PRId16 PRId32 PRId64 PRIi32 PRIi64 PRIu8 PRIu16 PRIu32 PRIu64 PRIx8 PRIx16 PRIx32 PRIx64 PRIX32 PRIX64 PRIuPTR PRIxPTR SCNd32 SCNd64 SCNu64 SCNx64 int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t intmax_t uintmax_t int_fast32_t uint_fast32_t int_least32_t uint_least32_t",
+  "limits.h":
+    "CHAR_BIT SCHAR_MIN SCHAR_MAX UCHAR_MAX CHAR_MIN CHAR_MAX SHRT_MIN SHRT_MAX USHRT_MAX INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN ULONG_MAX LLONG_MAX LLONG_MIN ULLONG_MAX PATH_MAX",
+  "float.h": "FLT_MAX FLT_MIN FLT_EPSILON DBL_MAX DBL_MIN DBL_EPSILON",
+  "math.h": "M_PI M_E INFINITY HUGE_VAL NAN",
+  "errno.h": "ENOENT ENOMEM EINVAL ERANGE errno",
+  "time.h": "NULL CLOCKS_PER_SEC size_t time_t clock_t pid_t",
+  "sys/types.h": "size_t ssize_t int8_t int16_t int32_t int64_t time_t clock_t off_t pid_t uint mode_t uid_t gid_t",
+  "stdio.h":
+    "NULL EOF BUFSIZ _IONBF _IOLBF _IOFBF SEEK_SET SEEK_CUR SEEK_END stdin stdout stderr size_t ssize_t off_t FILE va_list",
+  "stdlib.h":
+    "NULL RAND_MAX EXIT_SUCCESS EXIT_FAILURE size_t ssize_t wchar_t int8_t int16_t int32_t int64_t time_t clock_t off_t pid_t uint mode_t uid_t gid_t",
+  "string.h": "NULL size_t",
+  "stdarg.h": "va_list",
+  "assert.h": "assert",
+  "unistd.h":
+    "NULL STDIN_FILENO STDOUT_FILENO STDERR_FILENO SEEK_SET SEEK_CUR SEEK_END size_t ssize_t intptr_t off_t pid_t uid_t gid_t",
+  "setjmp.h": "jmp_buf sigjmp_buf",
+  "strings.h": "size_t",
+  "signal.h": "size_t time_t pid_t uid_t",
+  "fcntl.h": "SEEK_SET SEEK_CUR SEEK_END time_t off_t pid_t mode_t",
+  "sys/stat.h": "time_t off_t mode_t uid_t gid_t",
+  "sys/mman.h": "size_t off_t mode_t",
+  "sys/time.h": "time_t",
+  "alloca.h": "size_t",
+  "malloc.h":
+    "NULL EOF BUFSIZ _IONBF _IOLBF _IOFBF offsetof SEEK_SET SEEK_CUR SEEK_END stdin stdout stderr size_t ssize_t ptrdiff_t wchar_t off_t max_align_t FILE va_list",
+};
+const NAME_IN = {};
+for (const h in NAMES) for (const n of NAMES[h].split(" ")) (NAME_IN[n] ??= []).push(h);
 const PRE = `
 #define NULL ((void*)0)
 #define EOF (-1)
@@ -310,6 +371,7 @@ const PRE = `
 #define __signed signed
 #define __typeof typeof
 #define __const const
+#define __thread _Thread_local
 #define __volatile__ volatile
 #define __signed__ signed
 #define __typeof__ typeof
@@ -384,6 +446,14 @@ Object.assign(PRE_OF, {
     "#define CLOCK_REALTIME 0\n#define CLOCK_MONOTONIC 1\n#define CLOCK_PROCESS_CPUTIME_ID 2\n#define TIME_UTC 1\n",
 });
 PRE_OF["fcntl.h"] += PRE_OF["sys/stat.h"];
+Object.assign(PRE_OF, {
+  "errno.h":
+    "#define EPERM 1\n#define ESRCH 3\n#define EINTR 4\n#define EIO 5\n#define E2BIG 7\n#define EBADF 9\n#define EAGAIN 11\n#define EACCES 13\n#define EFAULT 14\n#define EBUSY 16\n#define EEXIST 17\n#define ENOTDIR 20\n#define EISDIR 21\n#define EMFILE 24\n#define ENOSPC 28\n#define EPIPE 32\n#define EDOM 33\n",
+  "float.h":
+    "#define FLT_RADIX 2\n#define FLT_DIG 6\n#define DBL_DIG 15\n#define FLT_MANT_DIG 24\n#define DBL_MANT_DIG 53\n#define FLT_DECIMAL_DIG 9\n#define DBL_DECIMAL_DIG 17\n#define FLT_MIN_EXP (-125)\n#define FLT_MAX_EXP 128\n#define DBL_MIN_EXP (-1021)\n#define DBL_MAX_EXP 1024\n#define FLT_MIN_10_EXP (-37)\n#define FLT_MAX_10_EXP 38\n#define DBL_MIN_10_EXP (-307)\n#define DBL_MAX_10_EXP 308\n#define FLT_TRUE_MIN 1.40129846432481707092e-45F\n#define DBL_TRUE_MIN 4.94065645841246544177e-324\n",
+  "math.h":
+    "#define M_PI_2 1.57079632679489661923\n#define M_PI_4 0.78539816339744830962\n#define M_1_PI 0.31830988618379067154\n#define M_2_PI 0.63661977236758134308\n#define M_SQRT2 1.41421356237309504880\n#define M_SQRT1_2 0.70710678118654752440\n#define M_LN2 0.69314718055994530942\n#define M_LN10 2.30258509299404568402\n#define HUGE_VALF (1e999F)\n",
+});
 /* Types that come with a header. They are read as if they stood where the #include is. */
 const TIMESPEC = "struct timespec { time_t tv_sec; long tv_nsec; };",
   DECL_OF = {
@@ -400,11 +470,24 @@ const TIMESPEC = "struct timespec { time_t tv_sec; long tv_nsec; };",
       "typedef struct { int quot, rem; } div_t; typedef struct { long quot, rem; } ldiv_t; typedef struct { long long quot, rem; } lldiv_t;",
     ],
   };
+/* what to include for a name that only exists with its header */
+const HINT = { bool: "stdbool.h", tm: "time.h" };
+for (const h in PRE_OF) for (const m of PRE_OF[h].matchAll(/^#define (\w+)/gm)) HINT[m[1]] ??= h;
+for (const h in DECL_OF) for (const d of DECL_OF[h]) for (const m of d.matchAll(/(\w+_t);/g)) HINT[m[1]] ??= h;
+HINT.sighandler_t = "signal.h";
 function preprocess(src, warn) {
   const macros = new Map(),
     out = [],
-    included = new Set();
-  function define(t) {
+    included = new Set(),
+    told = new Set(); // the headers already asked for
+  /* A constant or type of a header is used without that header. Stepframe knows it anyway, but gcc stops there. */
+  const needs = (n, t) => {
+    const h = NAME_IN[n];
+    if (!h || t.sys || told.has(h[0]) || h.some((x) => included.has(x))) return;
+    told.add(h[0]);
+    warn(`'${n}' needs #include <${h[0]}>. gcc does not compile the program without it`, t);
+  };
+  function define(t, sys) {
     const nm = t[0];
     if (!nm || nm.k !== "id") throw new CErr("macro names must be identifiers", nm || t.at);
     let i = 1,
@@ -425,7 +508,9 @@ function preprocess(src, warn) {
       i++;
       if (va) ps.push(vn);
     }
-    macros.set(nm.s, { ps, va, body: t.slice(i) });
+    const body = t.slice(i);
+    if (sys) for (const x of body) x.sys = true; // not written by the user
+    macros.set(nm.s, { ps, va, body, from: sys && NAME_IN[nm.s] });
   }
   function expand(toks, hide = new Set()) {
     const r = [];
@@ -516,6 +601,7 @@ function preprocess(src, warn) {
           } else body.push(m.body[b]);
         }
       }
+      if (m.from) needs(t.s, t);
       const h = new Set(m.ps ? [...(t.h || [])].filter((z) => q[end].h?.has(z)) : t.h || []);
       h.add(t.s);
       q.splice(i, end - i + 1, ...body.map((x) => ({ ...x, l: t.l, c: t.c, h: x.h ? new Set([...x.h, ...h]) : h })));
@@ -619,13 +705,36 @@ function preprocess(src, warn) {
     };
     return !!tern();
   }
-  function go(text) {
+  /* The names of a header that is not included are free: a program can have its own assert() or EOF. */
+  function release(text, toks) {
+    const inc = new Set([...text.matchAll(/^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]/gm)].map((m) => m[1]));
+    let depth = 0; // of the braces of an enum
+    for (let i = 0; i < toks.length; i++) {
+      const t = toks[i],
+        a = toks[i - 1],
+        b = toks[i - 2];
+      if (t.s === "{" && (a?.s === "enum" || b?.s === "enum")) depth = 1;
+      else if (t.s === "}") depth = 0;
+      const from = t.k === "id" && macros.get(t.s)?.from;
+      if (!from || !a || from.some((h) => inc.has(h))) continue;
+      if (
+        depth
+          ? /^[{,\n]$/.test(a.s)
+          : a.k === "id"
+            ? !/^(return|case|else|do|goto|sizeof|defined?|undef|ifn?def|el?if)$/.test(a.s)
+            : a.s === "*" && /^(void|char|short|int|long|float|double|signed|unsigned|const)$/.test(b?.s)
+      )
+        macros.delete(t.s);
+    }
+  }
+  function go(text, sys) {
     const toks = lex(text),
       st = [],
       packs = [];
     let i = 0,
       run = [],
       pack = 0;
+    if (!sys) release(text, toks);
     const flush = () => {
       if (run.length) {
         for (const t of expand(run)) out.push(t);
@@ -675,7 +784,7 @@ function preprocess(src, warn) {
         }
       } else if (d === "define") {
         flush();
-        define(rest);
+        define(rest, sys);
       } else if (d === "undef") {
         flush();
         macros.delete(rest[0]?.s);
@@ -700,7 +809,7 @@ function preprocess(src, warn) {
         }
         if (PRE_OF[n]) {
           flush();
-          for (const L of PRE_OF[n].trim().split("\n")) define(lex(L).slice(2, -1));
+          for (const L of PRE_OF[n].trim().split("\n")) define(lex(L).slice(2, -1), true);
         }
       } else if (d === "error") throw new CErr("#error " + rest.map((t) => t.s).join(" "), at);
       else if (d === "warning") warn("#warning " + rest.map((t) => t.s).join(" "), at);
@@ -709,10 +818,10 @@ function preprocess(src, warn) {
     if (st.length) throw new CErr("unterminated #if", st.at(-1).at);
     flush();
   }
-  go(PRE);
+  go(PRE, true);
   out.length = 0;
   go(src);
-  return { toks: out, included };
+  return { toks: out, included, needs };
 }
 
 /* ---------- types ---------- */
@@ -914,7 +1023,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
   return prog();
 
   function build() {
-    const { toks, included } = preprocess(source, warn);
+    const { toks, included, needs } = preprocess(source, warn);
     /* ----- machine state ----- */
     const RO = new Seg(0x555555556000, 1 << 16, "ro", true),
       DATA = new Seg(0x555555580000, 1 << 16, "data"),
@@ -1880,6 +1989,21 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       off_t: T.long,
       pid_t: T.int,
       uint: T.uint,
+      mode_t: T.uint,
+      uid_t: T.uint,
+      gid_t: T.uint,
+      int_fast8_t: T.schar,
+      uint_fast8_t: T.uchar,
+      int_fast16_t: T.long,
+      uint_fast16_t: T.ulong,
+      int_fast64_t: T.long,
+      uint_fast64_t: T.ulong,
+      int_least8_t: T.schar,
+      uint_least8_t: T.uchar,
+      int_least16_t: T.short,
+      uint_least16_t: T.ushort,
+      int_least64_t: T.long,
+      uint_least64_t: T.ulong,
       max_align_t: T.ldouble,
       int_fast32_t: T.long,
       uint_fast32_t: T.ulong,
@@ -2002,10 +2126,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         } else if (s === "typeof") {
           i++;
           need("(");
-          t = isType() ? typeName() : expr().t;
+          t = isType() ? typeName() : idle(expr).t;
           need(")");
           seen = true;
         } else if (!seen && look(s)?.k === "type") {
+          if (scopes[0].get(s) === look(s)) needs(s, k);
           t = look(s).t;
           seen = true;
           i++;
@@ -2020,7 +2145,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           } else
             throw new CErr(
               tk().k === "id"
-                ? `unknown type name '${tk().s}'${tk().s === "bool" ? ". Add #include <stdbool.h>" : tk().s === "string" ? ". C has no string type; use char * or char[]" : ""}`
+                ? `unknown type name '${tk().s}'${HINT[tk().s] ? `. Add #include <${HINT[tk().s]}>` : tk().s === "string" ? ". C has no string type; use char * or char[]" : ""}`
                 : `expected a declaration before '${tk().s}'`,
               tk(),
             );
@@ -2423,9 +2548,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return e;
     };
     function expr() {
+      const from = ops.length;
       let e = asg();
       while (is(",")) {
         i++;
+        seal(from);
         const l = drop(e),
           r = rval(asg());
         e = {
@@ -2451,18 +2578,61 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (n.t.cst) throw new CErr(`assignment of read-only ${n.nm ? `variable '${n.nm}'` : "location"}`, tok);
       if (n.t.k === "arr") throw new CErr("assignment to expression with array type", tok);
     };
+    /* What the expression being read does to plain variables, to find those that are changed and used in no fixed order, as in
+       i = i++ + ++i. An entry is {s: the variable, w: it is changed, open: nothing makes that change happen before what comes next}. */
+    let ops = [],
+      unread = 0;
+    const fickle = new Set(),
+      loose = (s, tok) => {
+        const key = `${tok.l} ${tok.c} ${s.n}`;
+        if (unread || fickle.has(key)) return;
+        fickle.add(key);
+        warn(
+          `'${s.n}' is changed and also used in the same expression, and C does not say which comes first. Another compiler can give another result`,
+          tok,
+        );
+      },
+      /* entries a to b and those after b belong to operands without an order between them */
+      clash = (a, b, tok) => {
+        const later = ops.slice(b);
+        if (later.length && (later.some((y) => y.w) || ops.some((x, k) => k >= a && k < b && x.w)))
+          for (let k = a; k < b; k++)
+            for (const y of later) if (y.s === ops[k].s && (y.w || ops[k].w)) return loose(y.s, tok);
+      },
+      seal = (a) => {
+        for (let k = a; k < ops.length; k++) if (ops[k].open) ops[k].open = false;
+      },
+      /* reads something that is never carried out, such as the operand of sizeof */
+      idle = (f) => {
+        const n = ops.length;
+        unread++;
+        const r = f();
+        unread--;
+        ops.length = n;
+        return r;
+      };
     function asg() {
-      const l = cond(),
+      const from = ops.length,
+        l = cond(),
         tok = tk();
       if (tok.k !== "p" || !/^(=|[-+*\/%&|^]=|<<=|>>=)$/.test(tok.s)) return l;
       i++;
       lval(l, tok, "left operand of assignment");
       ro(l, tok);
+      if (l.who) ops.length = from; // the variable on the left is not read here
+      const right = ops.length,
+        settle = () => {
+          clash(from, right, tok);
+          if (!l.who) return;
+          if (ops.some((x, k) => k >= right && x.s === l.who && x.w && (x.open || tok.s !== "="))) loose(l.who, tok);
+          ops.push({ s: l.who, w: true, open: true });
+        };
       const st = store(l),
         a = l.a;
       if (tok.s === "=") {
         if (l.u) l.u.use = null;
         const r = assignable(asg(), l.t, tok).v;
+        settle();
         if (l.sym) fn?.ev.push({ def: l.sym });
         return {
           t: l.t,
@@ -2474,6 +2644,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         };
       }
       const r = rval(asg());
+      settle();
       if (l.sym) fn?.ev.push({ def: l.sym });
       const [t, f] = op(tok.s.slice(0, -1), l.t, r.t, tok),
         c = conv(t, l.t, tok),
@@ -2491,9 +2662,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       };
     }
     function cond() {
-      const c = binx(0),
+      const from = ops.length,
+        c = binx(0),
         tok = tk();
       if (!acc("?")) return c;
+      seal(from);
       const q = rval(c);
       if (!isScalar(q.t)) throw new CErr("used non-scalar where a condition is needed", tok);
       let a = is(":") ? q : rval(expr());
@@ -2528,10 +2701,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     ];
     function binx(p) {
       if (p === PR.length) return unary();
+      const from = ops.length;
       let l = binx(p + 1);
       while (tk().k === "p" && PR[p].includes(tk().s)) {
         const tok = toks[i++],
-          r = binx(p + 1);
+          right = ops.length;
+        if (p < 2) seal(from);
+        const r = binx(p + 1);
+        if (p >= 2) clash(from, right, tok);
         if (p < 2) {
           const a = rval(l),
             b = rval(r);
@@ -2546,6 +2723,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     function incdec(l, o, post, tok) {
       lval(l, tok, o === "+" ? "increment operand" : "decrement operand");
       ro(l, tok);
+      if (l.who) ops.push({ s: l.who, w: true, open: true });
       if (l.sym) fn?.ev.push({ def: l.sym });
       const [t, f] = op(o, l.t, T.int, tok),
         c = conv(t, l.t),
@@ -2587,7 +2765,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         }
         if (s === "&") {
           i++;
-          const e = unary();
+          const from = ops.length,
+            e = unary();
+          if (e.who) ops.length = from; // only its address is used
           if (e.t.k === "func") return rval(e);
           lval(e, tok, "unary '&' operand");
           if (e.sym) e.sym.addr = true;
@@ -2648,7 +2828,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           need(")");
           if (is("{")) t = postfix(compound(t, tok)).t;
         } else {
-          const e = unary();
+          const e = idle(unary);
           t = e.t;
           if (e.bf) throw new CErr("'sizeof' applied to a bit-field", tok);
         }
@@ -2666,7 +2846,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const n = BigInt(f());
         return { t: T.ulong, v: () => n, c: true };
       }
-      return postfix(primary());
+      const from = ops.length;
+      return postfix(primary(), from);
     }
     function member(t, n, tok) {
       if (!isAgg(t)) throw new CErr(`request for member '${n}' in something not a structure or union`, tok);
@@ -2726,12 +2907,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         bf: { get, set, o, pt: f.b < 32 || (f.b === 32 && !f.t.u) ? T.int : f.b === 32 ? T.uint : null },
       };
     }
-    function postfix(e) {
+    function postfix(e, from = ops.length) {
       for (;;) {
         const tok = tk();
         if (tok.k !== "p") return e;
         if (acc("[")) {
-          const x = expr();
+          const right = ops.length,
+            x = expr();
+          clash(from, right, tok);
           need("]");
           const n0 = e.t.k === "arr" ? alen(e.t) : null,
             vk = e.t.k === "arr" ? e.t.vn : null;
@@ -2789,8 +2972,10 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         } else if (is("++") || is("--")) {
           i++;
           e = incdec(e, tok.s[0], true, tok);
-        } else if (acc("(")) e = call(e, tok);
-        else return e;
+        } else if (acc("(")) {
+          e = call(e, tok);
+          seal(from);
+        } else return e;
       }
     }
     function fieldName() {
@@ -2914,10 +3099,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return lvn(t, () => (run(), FP - pl.off));
     }
     function call(e, tok) {
-      const args = [];
+      const args = [],
+        from = ops.length;
       if (!is(")"))
-        do args.push(rval(asg()));
-        while (acc(","));
+        do {
+          const right = ops.length;
+          args.push(rval(asg()));
+          clash(from, right, tok);
+        } while (acc(","));
       need(")");
       if (e.bi) return e.bi(args, tok);
       const f = rval(e);
@@ -3001,8 +3190,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       STK.k.fill(2, FP - STK.b, FP - STK.b + 16);
       if (FP > SP) undef(SP, FP - SP);
       if (a.length < d.args.length)
-        for (let k = a.length; k < d.args.length; k++) {
-          const x = extra[k - a.length];
+        for (let k = a.length, given = k; k < d.args.length; k++) {
+          const x = extra[k - given];
           if (!x) throw new Fault("SIGSEGV", `${g.n}() was called with too few arguments.`);
           const c = conv(x.t, d.args[k].t);
           a.push(c ? c(x.v) : x.v);
@@ -3121,7 +3310,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (acc("(")) {
         if (is("{")) {
           if (!fn) throw new CErr("statement expression outside a function", t);
-          const b = block();
+          const outer = ops,
+            b = block();
+          ops = outer;
           need(")");
           const e = b.last && rval(b.last);
           return {
@@ -3143,7 +3334,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       i++;
       if (t.s === "_Generic") {
         need("(");
-        const c = rval(asg());
+        const c = rval(idle(asg));
         let hit = null,
           dflt = null;
         while (acc(",")) {
@@ -3160,7 +3351,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       }
       if (t.s === "__builtin_constant_p") {
         need("(");
-        const e = asg();
+        const e = idle(asg);
         need(")");
         const v = rval(e).c || e.str ? 1 : 0;
         return { t: T.int, v: () => v, c: true };
@@ -3213,12 +3404,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           s.used ??= t;
           return { t: s.t, v: () => s.addr, fnsym: s, sc: true };
         }
-        if (s.st != null) return lvn(s.t, () => s.st, { nm: t.s, path: t.s, sc: true });
+        const who = isScalar(s.t) ? s : null;
+        if (who) ops.push({ s });
+        if (s.st !== undefined) return lvn(s.t, () => s.st, { nm: t.s, path: t.s, sc: s.st != null, who }); // null: its own initializer
         if (s.vla) return lvn(s.t, () => cur.vla.get(s), { nm: t.s, path: t.s });
         const off = () => FP - s.off,
           u = { use: s };
         fn?.ev.push(u);
-        return lvn(s.t, off, { nm: t.s, path: t.s, sym: s, u });
+        return lvn(s.t, off, { nm: t.s, path: t.s, sym: s, u, who });
       }
       if (/^_?setjmp$|^sigsetjmp$|^__builtin_setjmp$/.test(t.s)) hasSJ = true;
       const ov = /^__builtin_(add|sub|mul)_overflow$/.exec(t.s);
@@ -3257,10 +3450,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return builtin(t.s, b);
       }
       if (/^(stdin|stdout|stderr)$/.test(t.s)) {
+        needs(t.s, t);
         const p = 0x7ffff7e1b000 + { stdin: 0, stdout: 256, stderr: 512 }[t.s];
         return { t: ptr(FILE), v: () => p, c: true };
       }
-      if (t.s === "errno") return lvn(T.int, () => errnoP);
+      if (t.s === "errno") {
+        needs(t.s, t);
+        return lvn(T.int, () => errnoP);
+      }
       if (/^opt(ind|err|opt|arg)$/.test(t.s) && (included.has("unistd.h") || included.has("getopt.h"))) {
         const p = optVar(t.s);
         return lvn(t.s === "optarg" ? ptr(T.char) : T.int, () => p, { nm: t.s, path: t.s });
@@ -3281,7 +3478,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             : `implicit declaration of function '${t.s}': it is not declared here, and Stepframe's C library does not have it`,
           t,
         );
-      if (/^(true|false)$/.test(t.s)) throw new CErr(`'${t.s}' undeclared. Add #include <stdbool.h>`, t);
+      if (HINT[t.s]) throw new CErr(`'${t.s}' undeclared. Add #include <${HINT[t.s]}>`, t);
       throw new CErr(
         `'${t.s}' undeclared (first use in this function)` +
           meant(
@@ -3576,11 +3773,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         if (is("=")) {
           i++;
           if (t.k === "arr" && alen(t) == null) {
-            const q = initList(t);
-            s.t = t = q.t;
             place(t, s);
             here.set(n, s);
             fn.scope.push(s);
+            const q = initList(t);
+            s.t = t = q.t;
             const r = q.run(local(s));
             R.push(() => {
               step(tok.l);
@@ -3794,6 +3991,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     function stmt() {
       const t = tk(),
         l = t.l;
+      ops = [];
       if (is("{")) return block();
       if (acc(";")) return jump(null, () => 0);
       if (is("__label__")) {
@@ -5032,6 +5230,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return u ? big.asUintN(64, v) : v;
       });
     bi("rand", I, [], rand);
+    bi("random", T.long, [], () => BigInt(rand()));
+    bi("srandom", V, [T.uint], (a) => (srand(a[0].v | 0), 0));
     bi("srand", V, [T.uint], (a) => (srand(a[0].v | 0), 0));
     bi("abs", I, [I], (a) => Math.abs(a[0].v) | 0);
     for (const n of ["labs", "llabs"]) bi(n, T.long, [T.long], (a) => (a[0].v < 0n ? big.asIntN(64, -a[0].v) : a[0].v));
@@ -5142,14 +5342,27 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     });
     const ERR = {
       0: "Success",
+      1: "Operation not permitted",
       2: "No such file or directory",
       3: "No such process",
       4: "Interrupted system call",
+      5: "Input/output error",
+      7: "Argument list too long",
       9: "Bad file descriptor",
+      11: "Resource temporarily unavailable",
       12: "Cannot allocate memory",
+      13: "Permission denied",
+      14: "Bad address",
+      16: "Device or resource busy",
       17: "File exists",
+      20: "Not a directory",
+      21: "Is a directory",
       22: "Invalid argument",
+      24: "Too many open files",
+      28: "No space left on device",
       29: "Illegal seek",
+      32: "Broken pipe",
+      33: "Numerical argument out of domain",
       34: "Numerical result out of range",
     };
     bi("strerror", cp, [I], (a) => strAlloc([...bytes(ERR[a[0].v] || "Unknown error " + a[0].v)]));
@@ -5199,6 +5412,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         nearbyint: even,
         fabs: Math.abs,
         exp2: (x) => 2 ** x,
+        pow: (x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y),
         fmod: (x, y) => x % y,
         fmin: Math.min,
         fmax: Math.max,
@@ -5206,14 +5420,31 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     for (const n of "sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 pow sqrt cbrt hypot floor ceil copysign round trunc fabs fmod fmin fmax rint nearbyint".split(
       " ",
     )) {
-      const f = M[n] || Math[n],
-        two = /^(atan2|pow|hypot|fmod|fmin|fmax|copysign)$/.test(n);
+      const calc = M[n] || Math[n],
+        two = /^(atan2|pow|hypot|fmod|fmin|fmax|copysign)$/.test(n),
+        /* errno: a value the function has no result for (EDOM), or a result too large or too small for the type (ERANGE) */
+        fails = /^(sin|cos|tan|asin|acos|sinh|cosh|exp2?|log|log2|log10|pow|sqrt|hypot|fmod)$/.test(n),
+        f = !fails
+          ? calc
+          : (x, y = 1, r32) => {
+              let r = calc(x, y);
+              if (r32) r = Math.fround(r);
+              if (r !== r) {
+                if (x === x && y === y) SV.i4(errnoP, 33);
+              } else if (
+                !isFinite(r)
+                  ? isFinite(x) && isFinite(y)
+                  : !r && x && isFinite(x) && isFinite(y) && /^(exp2?|pow)$/.test(n)
+              )
+                SV.i4(errnoP, 34);
+              return r;
+            };
       bi(n, D, two ? [D, D] : [D], two ? (a) => f(a[0].v, a[1].v) : (a) => f(a[0].v));
       bi(
         n + "f",
         T.float,
         two ? [T.float, T.float] : [T.float],
-        two ? (a) => Math.fround(f(a[0].v, a[1].v)) : (a) => Math.fround(f(a[0].v)),
+        two ? (a) => Math.fround(f(a[0].v, a[1].v, true)) : (a) => Math.fround(f(a[0].v, 1, true)),
       );
     }
     bi("lround", T.long, [D], (a) => big(M.round(a[0].v)));

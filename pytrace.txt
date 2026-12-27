@@ -4,7 +4,7 @@ pyworker.js loads this file into Pyodide (CPython compiled to WebAssembly) and c
 The recording is a dict of tables. Steps refer to frames, heap chunks and values by index, so
 anything that does not change between steps is stored once.
 """
-import sys, io, json, base64, time, os, re, random, shutil, builtins, enum, traceback, collections, types as T
+import sys, io, json, base64, time, os, re, random, shutil, builtins, enum, traceback, linecache, atexit, collections, types as T
 import asyncio
 from operator import is_
 
@@ -374,6 +374,38 @@ class Loop(asyncio.base_events.BaseEventLoop):
     def _write_to_self(self): pass
 
 
+class Goodbye:
+    """What the program registers with atexit runs when the program ends, not when the page is closed."""
+    def __init__(self, rec): self.rec, self.calls, self.old = rec, [], (atexit.register, atexit.unregister)
+    def register(self, func, /, *args, **kwargs):
+        if sys._getframe(1).f_code.co_filename != CODE: return self.old[0](func, *args, **kwargs)
+        if not callable(func): raise TypeError("the first argument must be callable")
+        self.calls.append((func, args, kwargs))
+        return func
+    def unregister(self, func):
+        self.calls[:] = [c for c in self.calls if c[0] != func]
+        self.old[1](func)
+    def run(self, main, crashed):
+        """Calls them, the last one first, from a frame that stands for the program, so that its variables stay on screen."""
+        rec = self.rec
+        last = json.loads(rec.steps[-1])
+        if last["e"] == "return" and len(last["f"]) == 1: rec.steps.pop()
+        def call():
+            del main.__dict__["__bye__"]
+            rec.calls[:] = [(id(sys._getframe(1)), 1)]
+            while self.calls:
+                func, args, kwargs = self.calls.pop()
+                try: func(*args, **kwargs)
+                except Stop: raise
+                except SystemExit: pass
+                except BaseException as e:
+                    print("Exception ignored in atexit callback", repr(func) + ":", file=sys.stderr)
+                    traceback.print_exception(type(e), e, e.__traceback__.tb_next)
+            if not crashed: rec.record(sys._getframe(1), "return")
+        main.__dict__["__bye__"] = call
+        exec(compile("\n" * (last["l"] - 1) + "__bye__()", CODE, "exec"), main.__dict__)
+
+
 HINTS = [
     (ModuleNotFoundError, lambda e: None if (e.name or "") in ("", "main") else "Stepframe has Python's standard library, except for parts that need a window, a network or other processes. Of other packages, only numpy can be imported."),
     (EOFError, lambda e: "The program asked for more input after it had ended."),
@@ -396,6 +428,9 @@ def run(src, stdin, max_steps, limit, send, more, now, args=()):
     home = f"/tmp/run{runs}"
     try:
         os.makedirs(home, exist_ok=True); os.chdir(home); sys.path.insert(0, home)
+        with open(CODE, "w", encoding="utf-8", errors="replace") as f: f.write(src)         # tracebacks quote it, and a program can read itself
+        linecache.clearcache()
+        bye = Goodbye(rec); atexit.register, atexit.unregister = bye.register, bye.unregister
         sys.stdin = Keyboard(stdin, more, rec)
         random.seed(now); fresh_numpy(now); begun = old_time[1]()             # the same run each time it is repeated with more input
         sys.stdout = sys.stderr = out = io.TextIOWrapper(rec.out, encoding="utf-8", errors="replace", write_through=True)
@@ -406,7 +441,10 @@ def run(src, stdin, max_steps, limit, send, more, now, args=()):
         asyncio.run = asyncio.runners.run
         asyncio.events._set_running_loop(None)
         rec.watch(code)
-        try: exec(code, main.__dict__)
+        try:
+            try: exec(code, main.__dict__)
+            finally:
+                if bye.calls and rec.steps and not isinstance(sys.exception(), Stop): bye.run(main, not isinstance(sys.exception(), (SystemExit, T.NoneType)))
         finally: rec.unwatch()
     except Stop: pass
     except SystemExit as e:
@@ -417,6 +455,7 @@ def run(src, stdin, max_steps, limit, send, more, now, args=()):
         rec.end = {"k": "crash", "m": "".join(traceback.TracebackException(type(e), e, e.__traceback__).format_exception_only()).strip(), "l": lines[-1].lineno if lines else None}
         rec.end["hint"] = next((h(e) for c, h in HINTS if isinstance(e, c)), None)
     finally:
+        atexit.register, atexit.unregister = bye.old
         time.sleep, time.time, time.monotonic, time.perf_counter = old_time
         asyncio.new_event_loop, asyncio.events.new_event_loop, asyncio.run = old_loops
         asyncio.events._set_running_loop(running)

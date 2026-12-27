@@ -11,7 +11,15 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT.parent)))
 threading.Thread(target=server.serve_forever, daemon=True).start()
 URL = f"http://127.0.0.1:{server.server_port}/{ROOT.name}/"          # in a subfolder, as on GitHub Pages
-failed = []
+failed, visits = [], []
+
+class Outside(http.server.BaseHTTPRequestHandler):                       # another site, which must never hear from a program
+    def log_message(self, *a): pass
+    def do_GET(self):
+        visits.append(self.path); self.send_response(200); self.send_header("access-control-allow-origin", "*"); self.end_headers()
+other_site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Outside)
+threading.Thread(target=other_site.serve_forever, daemon=True).start()
+outside = f"http://localhost:{other_site.server_port}"
 
 def check(name, ok, detail=""):
     print("ok  " if ok else "FAIL", name, "" if ok else detail)
@@ -197,9 +205,38 @@ int main(void) {
     check("a cut link says so", "damaged" in open_page(shared[:-9]).inner_text("#msg"))
     frame = open_page(shared.replace("#", "?embed#"), viewport={"width": 700, "height": 560}); frame.wait_for_function("() => T"); idle(frame)
     check("the version for other pages runs, fits and stores nothing", frame.evaluate("at") == 2 and frame.is_visible("#full") and frame.is_hidden("#examples") and frame.evaluate("localStorage.length") == 0 and frame.evaluate("document.documentElement.scrollHeight") <= 560)
-    probe = "from pyodide.code import run_js\nfor n in 'fetch XMLHttpRequest WebSocket caches indexedDB importScripts Worker'.split():\n    assert run_js(f'typeof self.{n}') == 'undefined', n\nimport sqlite3\nprint('shut')\n"
+    probe = """import js
+from pyodide.ffi import create_proxy
+for n in 'fetch XMLHttpRequest WebSocket caches indexedDB importScripts Worker'.split(): assert not hasattr(js, n), n
+send = lambda text: js.FontFace.new('x', f'url(OUTSIDE/{text})').load().catch(create_proxy(lambda e: None))
+send('direct')
+js.self.addEventListener('message', create_proxy(lambda e: send('spied')))
+import sqlite3
+print('shut')
+""".replace("OUTSIDE", outside)
     other = open_page(link({"l": "python", "c": probe})); other.wait_for_function("() => T", timeout=120000); idle(other); other.evaluate("go(1e9)")
     check("Python cannot reach the network or this site's storage", other.inner_text("#out").strip() == "shut", other.inner_text("#msg"))
+    other.evaluate("() => { replaceCode('mine = 1\\nprint(mine)\\n', 'x'); run(); }"); idle(other); other.evaluate("go(1e9)"); other.wait_for_timeout(500)
+    check("a shared Python program sends nothing out and does not see the next one", other.inner_text("#out").strip() == "1" and not visits, visits)
+
+    page.click("[data-l=c]"); page.evaluate("s => replaceCode(s, 'x')", "int main(void) { return 1; }\n")
+    for how in (lambda: page.click("#save"), lambda: page.press("#code", "Control+s")):
+        with page.expect_download() as got: how()
+        check("the program is saved as a file", got.value.suggested_filename == "main.c" and pathlib.Path(got.value.path()).read_text() == page.input_value("#code"))
+    second = page.context.new_page(); second.goto(URL); idle(second)
+    same = second.input_value("#code") == page.input_value("#code"); second.click("[data-l=c]"); second.evaluate("s => replaceCode(s, 'x')", "int main(void) { return 2; }\n"); second.close()
+    page.reload(); idle(page)
+    check("two tabs keep their own programs", same and "return 1" in page.input_value("#code"), page.input_value("#code"))
+
+    small = open_page(viewport={"width": 1024, "height": 650}); small.select_option("#examples", label="Binary search tree"); idle(small)
+    out_of_view = small.evaluate("""() => { let n = 0; const v = document.querySelector("#view"); for (let i = 0; i < T.steps.length; i++) { go(i); const r = v.getBoundingClientRect(),
+        boxes = [...document.querySelectorAll("#hp .obj")].map((e) => e.getBoundingClientRect()); if (boxes.length && !boxes.some((b) => b.top < r.bottom - 8 && b.bottom > r.top + 8)) n++; } return n; }""")
+    check("the heap stays on screen in a small window", out_of_view == 0, f"{out_of_view} steps without it")
+    for source, words in (("int main(void) {\n    return INT_MAX == 0;\n}\n", "needs #include <limits.h>"), ("int main(void) {\n    int i = 1;\n    i = i++ + ++i;\n    return 0;\n}\n", "does not say which comes first")):
+        page.evaluate("s => { replaceCode(s, 'x'); run(); }", source); idle(page)
+        check(f"a warning: {words}", words in page.inner_text("#msg"), page.inner_text("#msg"))
+    page.click("[data-l=python]"); page.evaluate("s => { replaceCode(s, 'x'); run(); }", "import atexit\natexit.register(print, 'bye')\nprint('end')\n"); idle(page); page.evaluate("go(1e9)")
+    check("functions registered with atexit run at the end", page.inner_text("#out").split() == ["end", "bye"], page.inner_text("#out"))
     check("no errors on the page", not errors, errors[:3])
     browser.close()
 print(f"{len(failed)} failed" if failed else "all passed"); sys.exit(bool(failed))

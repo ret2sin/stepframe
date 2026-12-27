@@ -1,6 +1,6 @@
 {
   "name": "stepframe",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "description": "See what every line of C or Python does to memory.",
   "license": "MIT",

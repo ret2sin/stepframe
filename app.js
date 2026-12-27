@@ -25,26 +25,29 @@ if (EMBED) {
   for (const t of ["pointerdown", "keydown"])
     addEventListener(t, () => (touched = true), { once: true, capture: true });
 }
+/* What the page remembers. Each tab keeps a program of its own; a new tab starts with the one that was typed last. */
 const store = {
+  own: /^(code|stops|lang|stdin|args)\b/,
   get(k, d) {
     if (EMBED) return d;
     try {
-      return localStorage.getItem("sf." + k) ?? d;
+      return (this.own.test(k) ? sessionStorage.getItem("sf." + k) : null) ?? localStorage.getItem("sf." + k) ?? d;
     } catch {
       return d;
     }
   },
   set(k, v) {
     if (EMBED) return;
-    try {
-      localStorage.setItem("sf." + k, v);
-    } catch {}
+    for (const s of this.own.test(k) ? ["sessionStorage", "localStorage"] : ["localStorage"])
+      try {
+        self[s].setItem("sf." + k, v);
+      } catch {} // full or switched off; the other one may still work
   },
 };
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "1.7.0",
+const VERSION = "1.8.0",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -524,10 +527,18 @@ async function runC(msg, again) {
   return r.late ? LATE : r;
 }
 
-/* Python takes a moment to load, so it starts as soon as the Python tab opens and is reused between runs. */
+/* Python takes a moment to load, so it starts as soon as the Python tab opens and is reused between runs. A worker made from a Blob
+   also follows the Content-Security-Policy of index.html, so a program from a share link cannot send anything to another site. */
+let pySource = null;
 function bootPython() {
+  if (py && !py.job && navigator.onLine && !kin(py.last, code.value)) dropPython(); // without a connection there may be no new one
   if (!py) {
-    py = new Worker("pyworker.js" + STAMP, { type: "module" });
+    pySource ||= URL.createObjectURL(
+      new Blob([`import ${JSON.stringify(new URL("pyworker.js" + STAMP, location.href).href)};`], {
+        type: "text/javascript",
+      }),
+    );
+    py = new Worker(pySource, { type: "module" });
     py.ready = ask(py, { boot: 1 }, 240);
   }
   return py;
@@ -535,6 +546,27 @@ function bootPython() {
 function dropPython() {
   py?.terminate();
   py = null;
+}
+/* A program can leave something behind in its worker, and it may have come from a stranger's link. So an unrelated program gets a new
+   worker. An edited version of the last program does not: that would make every small change wait for Python to load again. */
+function kin(old, now) {
+  if (old == null || old === now || EXAMPLES.python.some((x) => x[1] === old)) return true;
+  const n = Math.min(old.length, now.length);
+  let a = 0,
+    b = 0;
+  while (a < n && old[a] === now[a]) a++;
+  while (b < n - a && old.at(-1 - b) === now.at(-1 - b)) b++;
+  if (a + b >= old.length / 2) return true;
+  const parts = (s) =>
+      new Set(
+        s
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean),
+      ),
+    were = parts(old),
+    are = parts(now);
+  return [...were].filter((l) => are.has(l)).length >= were.size / 2;
 }
 async function runPython(msg, again) {
   if (py && py.idle === false) dropPython(); // the last program is still running somewhere
@@ -557,8 +589,11 @@ async function runPython(msg, again) {
   w.loaded = true;
   tell(["p", "soft", "Running…"]);
   w.idle = false;
+  w.last = msg.code;
+  w.job = true;
   const turn = (w.turn = (w.turn || 0) + 1),
     r = await ask(w, msg, LIMIT + 5);
+  w.job = false;
   if (r.late || r.dead || r.stopped) {
     dropPython();
     bootPython();
@@ -2419,7 +2454,7 @@ function draw() {
   H.id = "hp";
   const w = view.clientWidth - 24 - (view.scrollHeight > view.clientHeight ? 0 : 16),
     two = s.h.length > 0,
-    stacked = two && w < 560,
+    stacked = two && w < 420,
     fw = Math.floor(
       two && !stacked ? Math.max(190, (w - 56) * (T.lang === "c" ? (mode === "bytes" ? 0.58 : 0.5) : 0.34)) : w,
     ),
@@ -2549,6 +2584,8 @@ function replaceCode(text, name) {
   paint();
   clear("Press Run to step through this code.");
   keep(old, text);
+  names[lang] = lang === "c" ? "main.c" : "main.py";
+  if (lang === "python" && py) bootPython(); // so that a new worker, if this program needs one, is ready by the time it runs
   if (old !== text && isOwn(old)) {
     const p = el("p", "", `Loaded ${name}. `),
       b = el("button", "link", "Bring back my code");
@@ -2557,6 +2594,17 @@ function replaceCode(text, name) {
     tell(p);
   }
 }
+/* Saves the program as a file, under the name it was opened with */
+const names = { c: "main.c", python: "main.py" };
+function saveFile() {
+  const a = el("a"),
+    url = URL.createObjectURL(new Blob([code.value], { type: "text/plain" }));
+  a.href = url;
+  a.download = names[lang];
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+$("#save").onclick = saveFile;
 async function openFile(f) {
   if (!f) return;
   if (f.size > 4 << 20) return tell(["p", "bad", `${f.name} is larger than 4 MB, which is too big to open here.`]);
@@ -2564,6 +2612,7 @@ async function openFile(f) {
     l = /\.pyw?$/i.test(f.name) ? "python" : /\.[ch]$/i.test(f.name) ? "c" : lang;
   if (l !== lang) setLang(l);
   replaceCode(text, f.name);
+  names[l] = /\.(c|h|pyw?)$/i.test(f.name) ? f.name : names[l];
 }
 $("#run").onclick = () => run();
 $("#more").onclick = (e) =>
@@ -2790,6 +2839,10 @@ $("#about").onclick = (e) => {
   if (e.target === e.currentTarget) e.currentTarget.close();
 };
 addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s" && !EMBED) {
+    e.preventDefault(); // the browser would save the web page
+    return saveFile();
+  }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
     e.preventDefault();
     return run();
