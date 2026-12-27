@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Stepframe</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml" sizes="any"><link rel="alternate icon" href="docs/icon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="docs/icon-180.png">
 <meta name="description" content="See what every line of C or Python does to memory. Runs in your browser, with no limit on the length of the code and room for large arrays.">
 <meta property="og:title" content="Stepframe"><meta property="og:description" content="See what every line of C or Python does to memory.">
 <script>/* before the first paint, so a chosen theme never flashes */ try { const t = localStorage.getItem("sf.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.look = t; } catch {}</script>
@@ -141,6 +142,12 @@ h1 {
   margin: 0 8px 0 0;
   font-weight: 700;
   letter-spacing: -0.01em;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#logo {
+  flex: none;
 }
 .seg {
   display: flex;
@@ -1348,7 +1355,24 @@ kbd {
 </head>
 <body>
 <header>
-  <h1>Stepframe</h1>
+  <h1><svg id="logo" viewBox="0 0 64 64" width="26" height="26" aria-hidden="true"><linearGradient id="logofade" gradientUnits="userSpaceOnUse" x1="49" y1="0" x2="15" y2="0">
+    <stop offset="0" style="stop-color:light-dark(#0a7566,#55c9b2)"/>
+    <stop offset="0.125" style="stop-color:light-dark(#2c7c64,#6acdac)"/>
+    <stop offset="0.25" style="stop-color:light-dark(#4d855e,#88d2a2)"/>
+    <stop offset="0.375" style="stop-color:light-dark(#728c52,#a9d393)"/>
+    <stop offset="0.5" style="stop-color:light-dark(#968d3e,#c9ce80)"/>
+    <stop offset="0.625" style="stop-color:light-dark(#b48626,#e2c36e)"/>
+    <stop offset="0.75" style="stop-color:light-dark(#cb790f,#f3b35f)"/>
+    <stop offset="0.875" style="stop-color:light-dark(#d96c0e,#fba458)"/>
+    <stop offset="1" style="stop-color:light-dark(#e0621a,#ff9a57)"/>
+    </linearGradient>
+    <g fill="none" stroke-width="8">
+    <path d="M14 51H41a9.5 9.5 0 0 0 9.5-9.5" style="stroke:light-dark(#0a7566,#55c9b2)"/>
+    <path d="M13.5 22.5A9.5 9.5 0 0 1 23 13H43" style="stroke:light-dark(#e0621a,#ff9a57)"/>
+    <path d="M50.5 42V41.5A9.5 9.5 0 0 0 41 32H23a9.5 9.5 0 0 1-9.5-9.5V22" stroke="url(#logofade)"/>
+    </g>
+    <circle cx="12" cy="51" r="7.5" style="fill:light-dark(#0a7566,#55c9b2)"/>
+    <path d="M42 4 56.5 13 42 22Z" style="fill:light-dark(#e0621a,#ff9a57);stroke:light-dark(#e0621a,#ff9a57)" stroke-width="3" stroke-linejoin="round"/></svg>Stepframe</h1>
   <div class="seg" role="group" aria-label="Language"><button data-l="c">C</button><button data-l="python">Python</button></div>
   <button id="run" title="Ctrl+Enter">Run</button>
   <select id="examples" aria-label="Load an example"></select>

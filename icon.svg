@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<style>:root{--ran:#0a7566;--next:#e0621a}.s0{stop-color:#0a7566}.s1{stop-color:#2c7c64}.s2{stop-color:#4d855e}.s3{stop-color:#728c52}.s4{stop-color:#968d3e}.s5{stop-color:#b48626}.s6{stop-color:#cb790f}.s7{stop-color:#d96c0e}.s8{stop-color:#e0621a}
+@media(prefers-color-scheme:dark){:root{--ran:#55c9b2;--next:#ff9a57}.s0{stop-color:#55c9b2}.s1{stop-color:#6acdac}.s2{stop-color:#88d2a2}.s3{stop-color:#a9d393}.s4{stop-color:#c9ce80}.s5{stop-color:#e2c36e}.s6{stop-color:#f3b35f}.s7{stop-color:#fba458}.s8{stop-color:#ff9a57}}</style>
+<linearGradient id="path" gradientUnits="userSpaceOnUse" x1="49" y1="0" x2="15" y2="0">
+<stop offset="0" class="s0"/>
+<stop offset="0.125" class="s1"/>
+<stop offset="0.25" class="s2"/>
+<stop offset="0.375" class="s3"/>
+<stop offset="0.5" class="s4"/>
+<stop offset="0.625" class="s5"/>
+<stop offset="0.75" class="s6"/>
+<stop offset="0.875" class="s7"/>
+<stop offset="1" class="s8"/>
+</linearGradient>
+<g fill="none" stroke-width="8">
+<path d="M14 51H41a9.5 9.5 0 0 0 9.5-9.5" style="stroke:var(--ran)"/>
+<path d="M13.5 22.5A9.5 9.5 0 0 1 23 13H43" style="stroke:var(--next)"/>
+<path d="M50.5 42V41.5A9.5 9.5 0 0 0 41 32H23a9.5 9.5 0 0 1-9.5-9.5V22" stroke="url(#path)"/>
+</g>
+<circle cx="12" cy="51" r="7.5" style="fill:var(--ran)"/>
+<path d="M42 4 56.5 13 42 22Z" style="fill:var(--next);stroke:var(--next)" stroke-width="3" stroke-linejoin="round"/>
+</svg>

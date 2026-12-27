@@ -1,4 +1,9 @@
-# Stepframe
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="Stepframe" height="64">
+  </picture>
+</h1>
 
 See what every line of C or Python does to memory.
 
