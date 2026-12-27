@@ -15,21 +15,23 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 
 ## What it does
 
-- **Large arrays stay readable.** They wrap into numbered rows and scroll in place, and you can jump to any index.
-- **There is no limit on the length of your code.** A program of 1 MB still runs.
-- **C mistakes are explained.** Stepframe points out indexes outside an array, also when they go through a pointer, use after free, double free, values read before they were set, and strings that overflow their buffer. It explains what beginners trip over most: `=` for `==`, a missing `break`, `1 < x < 3`, `x = 1 / 2`, a function that does not return a value, a macro without parentheses. It also warns where gcc would stop, as with a missing `#include`, and where C gives no fixed result, as in `i = i++ + ++i`. When a return address is overwritten, you see it happen. Variables sit on the stack in the order that gcc gives them with `-O0 -fno-stack-protector`, so an overflow, or a format string such as `%8$p`, reaches the same things. The whole layout was the same for 1,050 of 1,200 random functions compared with gcc 13.
-- **Every value has a history.** Click one to see each time it changed, and jump to the step that did it.
-- **Data keeps its shape.** A linked list is a row, a tree branches out from its root, and the chains of a hash table are rows beside it. Boxes stay where they are while the program changes the arrows between them, and arrows go around boxes, not over them. Point at a pointer or an object to pick out its arrows.
-- **You can see raw memory.** C values can be shown with their addresses, or byte by byte. The Chunks view shows the heap the way a debugger does: every chunk in order with its header and flags, and the tcache, fastbins and bins.
-- **The heap is glibc's.** malloc, free, calloc, realloc, memalign, mmap and sbrk are a working copy of glibc 2.39's ptmalloc. Chunk headers, the tcache and its safe-linking, fastbins and the sorted bins are real bytes in memory, so a program that overruns a block or overwrites a free one meets the same abort ("free(): invalid pointer", "corrupted size vs. prev_size") and the same recycled addresses it would in a real program.
-- **It asks when the program asks.** At `scanf` or `input()` the program stops, and you type the answer.
-- **It plays by itself.** Press Play, choose a speed, and set breakpoints to stop at. **Over** runs a call without showing its steps, and **Out** goes on until the function has returned.
-- **Arguments** for `main` or `sys.argv` have a box of their own, which is there when the code looks at them.
-- **Open and save files.** Ctrl+S saves the program under its own name.
-- **Share links** hold the program, its input and the current step. The code is inside the link, so nothing is stored anywhere.
-- **It fits in your own page.** Share also copies a frame for a course page or a blog, with the program ready to step through.
+- **Large arrays stay readable.** They wrap into numbered rows, scroll in place, jump to any index.
+- **No limit on code length.** A 1 MB program still runs.
+- **C mistakes are explained.** Out-of-bounds (through a pointer too), use after free, double free, uninitialized reads, buffer overflows. Plus the classic beginner slips — `=` for `==`, missing `break`, `1 < x < 3`, `x = 1 / 2`, no return value, a macro without parentheses — and where gcc would stop (missing `#include`) or C is undefined (`i = i++ + ++i`).
+- **Real stack layout.** Variables sit where gcc puts them at `-O0 -fno-stack-protector`, so an overflow or a `%8$p` format string reaches the same things, and overwritten return addresses show. Matched gcc 13 on 1,050 of 1,200 random functions.
+- **The heap is glibc's.** malloc/free/calloc/realloc/memalign/mmap/sbrk are a working copy of glibc 2.39 ptmalloc — real chunk headers, tcache with safe-linking, fastbins and sorted bins — so overruns and bad frees hit the same aborts and recycled addresses as a real program. The **Chunks** view shows every chunk and the free lists.
+- **Every value has a history.** Click one to see each change and jump to the step that did it.
+- **Data keeps its shape.** Linked lists, trees and hash-table chains lay out as rows; boxes stay put while arrows change, and arrows go around boxes. Point at one to pick out its arrows.
+- **Raw memory.** C values with addresses, or byte by byte.
+- **It asks when the program asks.** `scanf` or `input()` stops and you type the answer.
+- **It plays by itself.** Play at a chosen speed, with breakpoints; **Over** skips a call, **Out** runs to return.
+- **Arguments** for `main` or `sys.argv` get their own box.
+- **Open and save files.** Ctrl+S saves under the program's name.
+- **Share links** hold the program, its input and the step — all in the link, nothing stored.
+- **Fits in your own page.** Share also copies an embeddable frame.
 
 ## What it does not do
+
 
 - **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,439 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 187 of the others use features it does not support, and 34 fail, mostly over features only GCC has.
 - Threads, `fork`, sockets, inline assembly, complex numbers and wide strings are not supported in C. `system()` and `exec` print what they would have run. Signals work when the program sends them itself, and sleeping takes no time.
