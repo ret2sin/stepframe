@@ -672,25 +672,17 @@ main {
 }
 .io {
   display: flex;
-  gap: 8px;
+  flex-direction: column;
   height: 22%;
   min-height: 92px;
 }
-.io > div {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.io label,
 .io h2 {
   color: var(--dim);
   font-size: 13px;
   font-weight: 400;
   margin: 0 0 2px;
 }
-#out,
-#stdin {
+#out {
   flex: 1;
   margin: 0;
   overflow: auto;
@@ -701,7 +693,66 @@ main {
   font: 13px/18px var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+#out:empty::before {
+  content: "What the program prints, and what you type, shows up here.";
+  color: var(--dim);
+  font-family: var(--ui);
+}
+.typed {
+  color: var(--ptr);
+  font-weight: 600;
+}
+/* the prompt where the program stops for input */
+.ask {
+  border: 2px solid var(--next);
+  border-radius: 6px;
+  background: var(--pane);
+  padding: 10px 12px;
+  margin: 2px 0 4px;
+  animation: pop 0.22s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+@keyframes pop {
+  from {
+    transform: scale(0.96) translateY(-6px);
+    opacity: 0;
+  }
+}
+.ask label {
+  display: block;
+  font-weight: 650;
+  margin-bottom: 7px;
+}
+.ask div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ask .q {
+  font: 14px/20px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask textarea {
+  flex: 1 1 160px;
+  min-width: 0;
   resize: none;
+  background: var(--sunk);
+  border: 1px solid var(--dim);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font: 14px/20px var(--mono);
+}
+.ask div button {
+  background: var(--ran);
+  border-color: var(--ran);
+  color: var(--pane);
+  font-weight: 650;
+}
+.ask .link {
+  margin-top: 8px;
+  font-size: 13px;
 }
 
 /* step controls */
@@ -1321,8 +1372,9 @@ kbd {
   #sl {
     height: 44px;
   }
-  #stdin {
+  .ask textarea {
     font-size: 16px;
+    padding: 9px 8px;
   }
   .tools button,
   .tools input {
@@ -1394,7 +1446,7 @@ kbd {
     <span id="edhelp" class="sr">Tab indents. Press Escape, then Tab, to leave the editor. F9 sets a breakpoint on the current line.</span>
     <div class="key"><span><b style="background:var(--ran)"></b>Just ran</span><span><b style="background:var(--next)"></b>Runs next</span><span><b style="background:var(--chg)"></b>Changed</span><span><b style="background:var(--ptr);border-radius:50%"></b>Points to</span>
       <div class="pick"><button id="pick" title="Arrow style" aria-expanded="false" aria-controls="styles">Arrow style</button><div id="styles" role="group" aria-label="Arrow style" hidden></div></div></div>
-    <div class="io"><div><label for="stdin">Input (stdin)</label><textarea id="stdin" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div><div><h2 id="outh">Output</h2><pre id="out" tabindex="0" role="region" aria-labelledby="outh"></pre></div></div>
+    <div class="io"><h2 id="outh">Output</h2><pre id="out" tabindex="0" role="region" aria-labelledby="outh"></pre></div>
   </section>
   <button id="split" aria-label="Resize the code panel. Use the left and right arrow keys."></button>
   <section id="right" aria-label="Memory">
@@ -1418,6 +1470,7 @@ kbd {
     <li>Large arrays wrap into numbered rows and scroll in place. <b>Go to index</b> jumps to one element.</li>
     <li>Click a line number to set a breakpoint, then jump between the times that line runs.</li>
     <li>Click any value to read all of it, with its type and address.</li>
+    <li>When the program asks for input, it stops and waits for you to type.</li>
     <li>A question mark is memory that nothing was stored in yet.</li>
   </ul>
   <h3>Keys</h3>

@@ -416,6 +416,7 @@ function edited() {
     );
   }
   if (T) $("#stage").classList.add("old");
+  $(".ask")?.remove(); // the question belongs to the code as it was
   pause();
   mark({});
   queued ||= requestAnimationFrame(() => {
@@ -590,21 +591,43 @@ function loading() {
 
 /* next runs after this one ends, when a new run was asked for while it was still going */
 let next = null;
-async function run(quietly) {
+/* A program that asks for input stops there. The answer is added to the ones before it, and the program runs again from the
+   start with all of them. The clock and the random numbers stay the same, so it comes back to the same place. */
+let typed = [], // the lines typed so far
+  ended = false, // no more input will come
+  earlier = [], // what was typed last time, offered again
+  began = 0; // the time of day the program sees
+const waiting = () => !!T && T.end.k === "input" && at === T.steps.length - 1;
+
+const lines = (text) => (text ? text.replace(/\n$/, "").split("\n") : []);
+/* given: {typed, ended}, input to start with. again: the same run with more input, which then shows step `to`. */
+async function run(quietly, { given, again, to = 0 } = {}) {
   quietly = quietly === true;
   next = null;
   if (job) return job.cancel?.();
   if (!quietly) hello = "";
+  if (!again) {
+    earlier = [...typed, ...earlier.slice(typed.length)];
+    typed = given?.typed || [];
+    ended = !!given?.ended;
+    began = Date.now();
+    began -= began % 1000;
+  }
   job = {};
   const b = $("#run"),
-    for_ = lang;
-  stale();
-  b.textContent = "Stop";
-  b.classList.add("busy");
-  tell(["p", "soft", "Running…"]);
+    for_ = lang,
+    busy = () => {
+      stale();
+      b.textContent = "Stop";
+      b.classList.add("busy");
+      tell(["p", "soft", "Running…"]);
+    };
+  const soon = again ? setTimeout(busy, 300) : busy(); // a quick answer should not make the page flicker
   const msg = {
     code: code.value,
-    stdin: $("#stdin").value,
+    stdin: typed.map((l) => l + "\n").join(""),
+    open: !ended,
+    now: began,
     steps: clamp(+$("#max").value || 5000, 10, 50000),
     secs: LIMIT,
   };
@@ -614,6 +637,7 @@ async function run(quietly) {
   } catch (e) {
     r = { compile: `Stepframe could not run this (${e.message || e}).` };
   }
+  clearTimeout(soon);
   job = null;
   b.textContent = "Run";
   b.classList.remove("busy");
@@ -633,16 +657,31 @@ async function run(quietly) {
   }
   T = r;
   T.outb = typeof T.out === "string" ? Uint8Array.from(atob(T.out), (c) => c.charCodeAt(0)) : T.out;
+  /* the step whose next line asks for input: an extra step after it may only show the question */
+  T.ask = T.end.k === "input" ? T.steps.length - (T.steps.at(-1).e === "input" ? 2 : 1) : -1;
   seen.clear();
   $("#stage").classList.remove("old");
   if (T.lang === "c") prepareC();
-  go(0);
+  go(to);
+  if (again) return;
   if (document.activeElement === code && matchMedia("(pointer:fine)").matches) code.blur();
   if (!quietly && matchMedia("(max-width:860px)").matches)
     $(".key").scrollIntoView({
       block: "start",
       behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth",
     });
+}
+/* text: what was typed, one or more lines. Without text, the input ends here. */
+async function answer(text) {
+  if (job || !T || T.ask < 0) return;
+  const from = T.ask,
+    on = resume;
+  if (text == null) ended = true;
+  else typed.push(...text.replace(/\r\n?/g, "\n").split("\n"));
+  store.set("stdin", typed.join("\n"));
+  await run(true, { again: true, to: from + 1 });
+  if (on && !waiting()) play();
+  else if (!waiting()) $("#go-next").focus({ preventScroll: true });
 }
 function stale() {
   pause();
@@ -659,6 +698,9 @@ function clear(text) {
   $("#msg").replaceChildren();
   $("#now").textContent = "";
   $("#peek").hidden = true;
+  earlier = [...typed, ...earlier.slice(typed.length)];
+  typed = [];
+  ended = false;
   mark({});
   controls();
 }
@@ -680,8 +722,10 @@ function findStop(dir) {
 }
 function controls() {
   const n = T ? T.steps.length : 0,
+    more = !!T && T.end.k === "input",
     sl = $("#sl");
-  $("#pos").textContent = n ? `Step ${num(at + 1)} of ${num(n)}` : "";
+  $("#pos").textContent = n ? `Step ${num(at + 1)} of ${num(n)}${more ? "+" : ""}` : "";
+  $("#pos").title = more ? "There is more to come: the program will stop and ask for input." : "";
   sl.max = Math.max(0, n - 1);
   sl.value = at;
   sl.disabled = !n;
@@ -691,17 +735,28 @@ function controls() {
     const k = b.dataset.go,
       bp = /bp/.test(k);
     b.hidden = bp && !stops[lang].size;
-    b.disabled = !n || (bp ? findStop(k === "nbp" ? 1 : -1) < 0 : /first|prev/.test(k) ? at === 0 : at === n - 1);
+    b.disabled =
+      !n ||
+      (bp
+        ? findStop(k === "nbp" ? 1 : -1) < 0
+        : /first|prev/.test(k)
+          ? at === 0
+          : at === n - 1 && !(more && k === "next"));
   }
 }
 function go(i, played) {
   if (!T) return;
-  if (!played) pause();
+  if (!played) {
+    pause();
+    resume = false;
+  }
   at = clamp(i, 0, T.steps.length - 1);
   render();
+  if (waiting()) askNow();
 }
 /* Play moves on by itself until the end or a breakpoint. Any other move, a run or an edit pauses it. */
-let playing = 0;
+let playing = 0,
+  resume = false; // Play reached a question, and goes on after the answer
 function pause() {
   if (!playing) return;
   clearTimeout(playing);
@@ -711,60 +766,125 @@ function pause() {
 }
 function play() {
   if (playing || !T) return pause();
+  if (waiting()) {
+    resume = true;
+    return askNow();
+  }
   if (at === T.steps.length - 1) go(0);
   $("#play").textContent = "Pause";
   const beat = () => {
     const t = performance.now();
     go(at + 1, true);
-    if (at === T.steps.length - 1 || isStop(at)) return pause();
+    if (at === T.steps.length - 1 || isStop(at)) {
+      pause();
+      resume = waiting();
+      return;
+    }
     playing = setTimeout(beat, Math.max(4, 1000 / $("#speed").value - (performance.now() - t)));
   };
   playing = setTimeout(beat, Math.min(400, 1000 / $("#speed").value));
 }
 function move(k) {
   if (!T) return;
+  if (k === "next" && waiting()) return askNow();
   if (/bp/.test(k)) {
     const i = findStop(k === "nbp" ? 1 : -1);
     if (i >= 0) go(i);
   } else go(k === "first" ? 0 : k === "last" ? Infinity : at + (k === "next" ? 1 : -1));
 }
 
-const CUT = 50000; // characters of output drawn
+const CUT = 50000; // bytes of output drawn
+/* What the program printed up to this step, with what was typed put in where a terminal would show it. */
 function output(s, p) {
   const o = $("#out"),
-    dec = new TextDecoder();
-  let text = dec.decode(T.outb.subarray(0, s.o)),
-    was = dec.decode(T.outb.subarray(0, p ? p.o : 0));
-  if (!text.startsWith(was)) was = text;
-  const from = Math.max(0, text.length - CUT);
-  o.replaceChildren(
-    document.createTextNode(
-      (from ? "… earlier output is not shown\n" : "") + text.slice(from, Math.max(from, was.length)),
-    ),
-  );
-  if (was.length < text.length) o.append(el("span", "chg", text.slice(Math.max(from, was.length))));
-  if (s.o > T.outb.length) o.append("\n… output after 1 MB is not shown");
+    dec = new TextDecoder(),
+    from = Math.max(0, s.o - CUT),
+    fresh = p ? p.o : 0, // printed by the last step
+    parts = from ? ["… earlier output is not shown\n"] : [];
+  let done = from;
+  const print = (to) => {
+    const a = Math.min(Math.max(done, fresh), to);
+    if (a > done) parts.push(dec.decode(T.outb.subarray(done, a)));
+    if (to > a) parts.push(el("span", "chg", dec.decode(T.outb.subarray(a, to))));
+    done = Math.max(done, to);
+  };
+  for (const [step, printed, line] of T.echo) {
+    if ((step > at && !waiting()) || printed > s.o) break;
+    if (printed < from) continue;
+    print(printed);
+    parts.push(el("span", "typed", (typed[line] ?? "") + "\n"));
+  }
+  print(s.o);
+  if (s.o > T.outb.length) parts.push("\n… output after 1 MB is not shown");
+  o.replaceChildren(...parts);
   o.scrollTop = o.scrollHeight;
+}
+/* The prompt that appears where the program stops for input */
+function question(s) {
+  const f = el("form", "ask"),
+    q = $("#out").textContent.split("\n").at(-1).slice(-120),
+    line = typed.length,
+    box = el("textarea"),
+    row = el("div"),
+    none = el("button", "link", "No more input"),
+    label = el("label", "", `Line ${s.l} is waiting for input`);
+  label.htmlFor = box.id = "answer";
+  box.rows = 1;
+  box.spellcheck = false;
+  box.autocomplete = "off";
+  box.setAttribute("autocapitalize", "off");
+  box.value = earlier[line] ?? "";
+  box.placeholder = "Type here, then press Enter";
+  none.type = "button";
+  none.title = "Tells the program that its input ends here, like Ctrl+D in a terminal";
+  none.onclick = () => answer(null);
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    earlier = [...typed, box.value, ...earlier.slice(line + 1)];
+    answer(box.value);
+  };
+  box.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      f.requestSubmit();
+    } else if (e.key === "Escape") box.blur();
+    else if (e.key === "ArrowLeft" && !box.value) {
+      e.preventDefault();
+      move("prev");
+      $("#go-next").focus({ preventScroll: true });
+    }
+  };
+  box.oninput = () => {
+    box.rows = clamp(box.value.split("\n").length, 1, 6);
+  };
+  if (q.trim()) row.append(el("span", "q", q));
+  row.append(box, el("button", "", "Enter"));
+  f.append(label, row, none);
+  return f;
+}
+function askNow() {
+  const box = $("#answer");
+  if (!box) return;
+  box.focus({ preventScroll: true });
+  box.select();
+  const r = box.closest("form").getBoundingClientRect();
+  if (r.top < 0 || r.bottom > innerHeight - 150)
+    box.closest("form").scrollIntoView({ block: "center", behavior: flow.calm.matches ? "auto" : "smooth" });
 }
 function messages(s, last) {
   const parts = [...greeting(), ...(s.n || []).map((m) => ["p", "note", m])],
     E = T.end;
-  if (last) {
+  if (last && E.k === "input") parts.push(question(s));
+  else if (last) {
     parts.push(["p", /crash|error/.test(E.k) ? "bad" : "", E.m]);
     if (/bug in Stepframe/.test(E.m)) parts.push(bugNote());
     if (E.hint) parts.push(["p", "", E.hint]);
-    else if (E.starved && (!$("#stdin").value || E.k === "limit"))
-      parts.push([
-        "p",
-        "",
-        $("#stdin").value
-          ? "The program kept asking for input after the Input box ran out."
-          : "The program asked for input, but the Input box is empty.",
-      ]);
+    else if (E.starved && E.k === "limit")
+      parts.push(["p", "", "The program kept asking for input after it had ended."]);
     if (E.leak?.[0])
       parts.push(["p", "soft", `${plural(E.leak[0], "heap block")} (${plural(E.leak[1], "byte")}) never freed.`]);
   } else if (s.e === "exception") parts.push(["p", "bad", "Raised " + s.m]);
-  if (last && T.lang === "c") {
+  if (last && T.lang === "c" && E.k !== "input") {
     const at = [];
     T.steps.forEach((x, i) => {
       if (x.n) at.push(i);
@@ -834,9 +954,11 @@ function render() {
       .reverse()
       .map((x) => x.l);
     mark(
-      s.e === "crash"
-        ? { ran: (p?.l === s.l ? T.steps[at - 2] : p)?.l, err: s.l, past }
-        : { ran: done ? s.l : p?.l, next: done ? 0 : s.l, past },
+      s.e === "input"
+        ? { ran: T.steps[at - 2]?.l, next: s.l, past }
+        : s.e === "crash"
+          ? { ran: (p?.l === s.l ? T.steps[at - 2] : p)?.l, err: s.l, past }
+          : { ran: done ? s.l : p?.l, next: done ? 0 : s.l, past },
     );
     reveal(s.l);
   }
@@ -859,7 +981,7 @@ function say() {
   clearTimeout(sayer);
   sayer = setTimeout(() => {
     $("#say").textContent =
-      `Step ${at + 1}. ${done ? "Finished at" : "Next is"} line ${s.l}: ${src}. ${changes.length ? "Changed: " + changes.slice(0, 4).join(", ") : "Nothing changed"}.`;
+      `Step ${at + 1}. ${done ? "Finished at" : waiting() ? "Waiting for input at" : "Next is"} line ${s.l}: ${src}. ${changes.length ? "Changed: " + changes.slice(0, 4).join(", ") : "Nothing changed"}.`;
   }, 350);
 }
 
@@ -2161,15 +2283,17 @@ $("#sl").oninput = (e) => {
     slid = 0;
     if (T) render();
   });
+  pause();
+  resume = false;
 };
+$("#sl").onchange = () => waiting() && askNow();
 $("#examples").onchange = (e) => {
   const mine = e.target.value === "kept" && store.get("kept." + lang),
-    x = mine ? ["your last code", mine, $("#stdin").value] : EXAMPLES[lang][e.target.value];
+    x = mine ? ["your last code", mine] : EXAMPLES[lang][e.target.value];
   e.target.value = "";
   if (x) {
     replaceCode(x[1], mine ? x[0] : `“${x[0]}”`);
-    $("#stdin").value = x[2] || "";
-    store.set("stdin", $("#stdin").value);
+    if (!mine) earlier = lines(x[2]); // offered when the example asks
     job ? (next = () => run()) : run();
   }
 };
@@ -2183,8 +2307,7 @@ $("#max").onchange = (e) => {
   e.target.value = clamp(Math.round(+e.target.value) || 5000, 10, 50000);
   store.set("max", e.target.value);
 };
-$("#stdin").value = store.get("stdin", "");
-$("#stdin").oninput = (e) => store.set("stdin", e.target.value);
+earlier = lines(store.get("stdin", ""));
 $("#open").onclick = () => $("#file").click();
 $("#file").onchange = (e) => {
   openFile(e.target.files[0]);
@@ -2419,7 +2542,8 @@ async function squeeze(bytes, how) {
 }
 async function makeLink() {
   const d = { l: lang, c: code.value };
-  if ($("#stdin").value) d.i = $("#stdin").value;
+  if (typed.length) d.i = typed.map((l) => l + "\n").join("");
+  if (ended) d.e = 1;
   if (T && !$("#stage").classList.contains("old")) d.s = at;
   if (+$("#max").value !== 5000) d.m = +$("#max").value;
   const raw = new TextEncoder().encode(JSON.stringify(d));
@@ -2443,7 +2567,8 @@ async function readLink(s) {
     return {
       l: d.l,
       c: d.c.replace(/\r\n?/g, "\n"),
-      i: typeof d.i === "string" ? d.i : "",
+      i: typeof d.i === "string" ? d.i.replace(/\r\n?/g, "\n") : "",
+      e: d.e === 1,
       s: Number.isInteger(d.s) ? d.s : 0,
       m: Number.isInteger(d.m) ? clamp(d.m, 10, 50000) : 5000,
     };
@@ -2470,15 +2595,10 @@ async function openLink() {
   ed.scrollTop = 0;
   paint();
   clear();
-  $("#stdin").value = d.i;
-  store.set("stdin", d.i);
   $("#max").value = d.m;
   hello = store.get("met") ? "link" : "link-fresh";
   store.set("met", "1");
-  const start = () =>
-    run(true).then(() => {
-      if (T) go(d.s);
-    });
+  const start = () => run(true, { given: { typed: lines(d.i), ended: d.e }, to: d.s });
   job ? (next = start) : await start();
   return true;
 }
@@ -2516,7 +2636,7 @@ addEventListener("hashchange", openLink);
       ok = true;
     } catch {}
     say(
-      `${ok ? "Copied." : "Copy this link."} It opens this code${$("#stdin").value ? " and its input" : ""}${T && !$("#stage").classList.contains("old") ? ` at step ${num(at + 1)}` : ""}. The code is in the link itself and is not stored anywhere.${url.length > 8000 ? ` At ${num(url.length)} characters, some chat apps will cut it short.` : ""}`,
+      `${ok ? "Copied." : "Copy this link."} It opens this code${typed.length ? " and its input" : ""}${T && !$("#stage").classList.contains("old") ? ` at step ${num(at + 1)}` : ""}. The code is in the link itself and is not stored anywhere.${url.length > 8000 ? ` At ${num(url.length)} characters, some chat apps will cut it short.` : ""}`,
     );
   };
   addEventListener("pointerdown", (e) => {

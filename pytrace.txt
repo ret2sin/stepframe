@@ -4,7 +4,7 @@ pyworker.js loads this file into Pyodide (CPython compiled to WebAssembly) and c
 The recording is a dict of tables. Steps refer to frames, heap chunks and values by index, so
 anything that does not change between steps is stored once.
 """
-import sys, io, json, base64, time, os, re, shutil, builtins, enum, traceback, collections, types as T
+import sys, io, json, base64, time, os, re, random, shutil, builtins, enum, traceback, collections, types as T
 import asyncio
 from operator import is_
 
@@ -115,6 +115,7 @@ def inline(o):
 
 class Recorder:
     def __init__(self, max_steps, limit, send):
+        self.echo = []
         self.steps, self.frames, self.heaps, self.nodes, self.chunks = [], Table(), Table(), Table(), Table()
         self.cache, self.live, self.flat, self.flat_ids, self.shapes, self.out, self.last_error, self.loop = {}, {}, [], [], {}, io.BytesIO(), None, None
         self.max_steps, self.limit, self.deadline, self.send, self.sent = max_steps, limit, real_time() + limit, send, False
@@ -267,6 +268,12 @@ class Recorder:
         try: sys.setrecursionlimit(limit)
         except RecursionError: raise RecursionError("maximum recursion depth exceeded") from None      # the program is at its limit
 
+    def wait(self):
+        """The program wants input that has not been typed yet. End the recording here, with its question on screen."""
+        s = json.loads(self.steps[-1])
+        if s["o"] != self.out.tell(): self.steps.append(dumps(dict(s, e="input", o=self.out.tell(), m="")))
+        self.stop("", "input")
+
     def stop(self, why, kind="limit"):
         self.end = {"k": kind, "m": why}
         self.finish()                                      # send first: the program might catch Stop
@@ -276,11 +283,37 @@ class Recorder:
         if self.sent: return
         self.sent = True
         tables = {"steps": "[" + ",".join(self.steps) + "]", "frames": self.frames.text(), "heaps": self.heaps.text(), "nodes": self.nodes.text(), "chunks": self.chunks.text(),
-                  "end": dumps(self.end), "out": dumps(base64.b64encode(self.out.getvalue()[:1 << 20]).decode())}
+                  "echo": dumps(self.echo), "end": dumps(self.end), "out": dumps(base64.b64encode(self.out.getvalue()[:1 << 20]).decode())}
         self.send('{"lang":"python",' + ",".join(f'"{k}":{v}' for k, v in tables.items()) + "}")
 
 
 # ---------- the world the program runs in ----------
+
+class Keyboard(io.StringIO):
+    """What was typed so far. While more may come, reading past the end stops the recording instead of reporting the end."""
+    def __init__(self, text, more, rec):
+        super().__init__(text)
+        self.text, self.more, self.rec, self.heard_to, self.lines = text, more, rec, 0, 0
+    def heard(self):
+        while self.heard_to < self.tell():                 # [step, output so far, line of input], for the page to show it as typed
+            self.rec.echo.append([len(self.rec.steps), self.rec.out.tell(), self.lines]); self.lines += 1
+            self.heard_to = self.text.find("\n", self.heard_to) + 1 or len(self.text)
+    def got(self, text, whole):
+        self.heard()
+        if self.more and not whole: self.rec.wait()
+        return text
+    def read(self, size=-1):
+        text = super().read(size)
+        return self.got(text, size is not None and 0 <= size <= len(text))
+    def readline(self, size=-1):
+        text = super().readline(size)
+        return self.got(text, text.endswith("\n") or size is not None and 0 <= size <= len(text))
+    def __next__(self):
+        text = self.readline()
+        if not text: raise StopIteration
+        return text
+    def readlines(self, hint=-1): return list(self)
+
 
 class Clock:
     """sleep() returns at once and moves this clock forward, so programs that wait do not stall the recording."""
@@ -307,13 +340,13 @@ class Loop(asyncio.base_events.BaseEventLoop):
 
 HINTS = [
     (ModuleNotFoundError, lambda e: None if (e.name or "") in ("", "main") else "Stepframe has Python's standard library, except for parts that need a window, a network or other processes. Packages such as numpy cannot be imported."),
-    (EOFError, lambda e: "The program asked for more input than the Input box holds."),
+    (EOFError, lambda e: "The program asked for more input after it had ended."),
     (RuntimeError, lambda e: "Threads cannot start in the browser version of Python." if "start new thread" in str(e) else None),
 ]
 runs = 0
 
 
-def run(src, stdin, max_steps, limit, send):
+def run(src, stdin, max_steps, limit, send, more, now):
     global runs
     runs += 1
     try: code = compile(src, CODE, "exec", dont_inherit=True)
@@ -327,11 +360,12 @@ def run(src, stdin, max_steps, limit, send):
     home = f"/tmp/run{runs}"
     try:
         os.makedirs(home, exist_ok=True); os.chdir(home); sys.path.insert(0, home)
-        sys.stdin = io.StringIO(stdin)
+        sys.stdin = Keyboard(stdin, more, rec)
+        random.seed(now); begun = old_time[1]()             # the same run each time it is repeated with more input
         sys.stdout = sys.stderr = out = io.TextIOWrapper(rec.out, encoding="utf-8", errors="replace", write_through=True)
         sys.modules["__main__"] = main; sys.argv = [CODE]
         time.sleep = clock.sleep
-        time.time, time.monotonic, time.perf_counter = (lambda f: lambda: f() + clock.ahead)(old_time[1]), (lambda f: lambda: f() + clock.ahead)(old_time[2]), (lambda f: lambda: f() + clock.ahead)(old_time[3])
+        time.time, time.monotonic, time.perf_counter = (lambda f: lambda: now + f() - begun + clock.ahead)(old_time[1]), (lambda f: lambda: f() + clock.ahead)(old_time[2]), (lambda f: lambda: f() + clock.ahead)(old_time[3])
         asyncio.new_event_loop = asyncio.events.new_event_loop = Loop
         asyncio.run = asyncio.runners.run
         asyncio.events._set_running_loop(None)

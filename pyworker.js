@@ -142,6 +142,7 @@ async function boot() {
   const py = await loadPyodide({
     indexURL: BASE + "pyodide/",
     stdLibURL: lib,
+    env: { PYTHONHASHSEED: "0" }, // sets keep their order when a program is run again with more input
     lockFileContents: {
       info: {
         abi_version: "2026_0",
@@ -179,7 +180,7 @@ onmessage = async (e) => {
   const d = e.data;
   try {
     if (d.boot) return postMessage({ ready: await boot() });
-    run(d.code, d.stdin, d.steps, d.secs, (json) => postMessage({ json }));
+    run(d.code, d.stdin, d.steps, d.secs, (json) => postMessage({ json }), d.open, d.now / 1000);
     postMessage({ idle: true });
   } catch (x) {
     postMessage({

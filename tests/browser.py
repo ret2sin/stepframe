@@ -41,10 +41,18 @@ with sync_playwright() as p:
         page.click(f"[data-l={lang}]")
         for i in range(page.evaluate(f"EXAMPLES.{lang}.length")):
             page.select_option("#examples", str(i)); idle(page)
-            steps, name = page.evaluate("T ? T.steps.length : 0"), page.evaluate(f"EXAMPLES.{lang}[{i}][0]")
             page.evaluate("go(1e9)")
+            while page.evaluate("waiting()"): page.keyboard.press("Enter"); idle(page); page.evaluate("go(1e9)")      # the example's own answer is offered
+            steps, name = page.evaluate("T ? T.steps.length : 0"), page.evaluate(f"EXAMPLES.{lang}[{i}][0]")
             wide = page.evaluate("(() => { const v = document.querySelector('#view'); return v.scrollWidth - v.clientWidth; })()")
             check(f"{lang}: {name}", steps > 5 and wide <= 0, f"{steps} steps, {wide} px too wide, {page.inner_text('#msg')[:120]}")
+
+    for lang, source in (("c", '#include <stdio.h>\nint main(void) {\n    int a, b;\n    printf("two? ");\n    scanf("%d %d", &a, &b);\n    printf("%d\\n", a + b);\n    return 0;\n}\n'),
+                         ("python", 'a = int(input("two? "))\nb = int(input())\nprint(a + b)\n')):
+        page.click(f"[data-l={lang}]"); page.evaluate("s => { replaceCode(s, 'x'); run(); }", source); idle(page); page.evaluate("go(1e9)")
+        asked = page.inner_text(".ask")
+        for text in ("4", "5"): page.fill("#answer", text); page.keyboard.press("Enter"); idle(page); page.evaluate("go(1e9)")
+        check(f"{lang}: the program stops and asks for input", "two?" in asked and page.inner_text("#out").strip() == "two? 4\n5\n9", page.inner_text("#out"))
 
     page.click("[data-l=c]"); page.select_option("#examples", "1"); idle(page)
     page.select_option("#speed", "30"); page.click("#play"); page.wait_for_function("() => at === T.steps.length - 1", timeout=20000); page.wait_for_timeout(100)

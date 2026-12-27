@@ -189,15 +189,20 @@ int main(void) {
 ["Read input", `#include <stdio.h>
 
 int main(void) {
-    int n, total = 0;
-    while (scanf("%d", &n) == 1) {
+    int count, total = 0;
+    printf("How many numbers? ");
+    scanf("%d", &count);
+
+    for (int i = 1; i <= count; i++) {
+        int n;
+        printf("Number %d: ", i);
+        scanf("%d", &n);
         total += n;
-        printf("added %d\\n", n);
     }
-    printf("total %d\\n", total);
+    printf("Total: %d\\n", total);
     return 0;
 }
-`, "4 8 15\n16 23 42\n"],
+`, "3\n4\n8\n15\n"],
 ],
 python: [
 ["Big list and a table", `squares = [i * i for i in range(300)]

@@ -19,6 +19,7 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 - **There is no limit on the length of your code.** A program of 1 MB still runs.
 - **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. When a return address is overwritten, you see it happen.
 - **You can see raw memory.** C values can be shown with their addresses, or byte by byte.
+- **It asks when the program asks.** At `scanf` or `input()` the program stops, and you type the answer.
 - **It plays by itself.** Press Play, choose a speed, and set breakpoints to stop at.
 - **Share links** hold the program, its input and the current step. The code is inside the link, so nothing is stored anywhere.
 

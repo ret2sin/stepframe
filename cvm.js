@@ -19,6 +19,7 @@ class Exit extends Error {
     this.code = c;
   }
 }
+class Wait extends Error {}
 class Limit extends Error {}
 
 /* ---------- lexer and preprocessor ---------- */
@@ -811,7 +812,9 @@ function f80get(d, o) {
   return s * Number(m) * 2 ** (E - 16383 - 63);
 }
 
-function runC(source, stdin, maxSteps, fast, secs = 20) {
+/* open: more input may still come, so reading past the end of it stops the run instead of reporting the end.
+   now: the time of day the program sees, so that running it again with more input gives the same run. */
+function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Date.now() } = {}) {
   const deadline = Date.now() + secs * 1000;
   let count = 0,
     starved = false;
@@ -1302,7 +1305,17 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
     /* ----- output, input ----- */
     let out = new Uint8Array(4096),
       outN = 0;
-    const input = enc.encode(stdin);
+    const input = enc.encode(stdin),
+      echo = []; // [step, output so far, line of input] for each line of input, when the program first read from it
+    let heardTo = 0,
+      heardLines = 0;
+    const heard = (p) => {
+      while (heardTo < p) {
+        echo.push([steps.length, outN, heardLines++]);
+        const n = input.indexOf(10, heardTo);
+        heardTo = n < 0 ? Infinity : n + 1;
+      }
+    };
     const write = (b) => {
       if (outN + b.length > out.length) {
         const o = new Uint8Array((outN + b.length) * 2);
@@ -4211,11 +4224,18 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
         );
       return h;
     };
+    const outOfInput = () => {
+      if (open) throw new Wait();
+      starved = true;
+    };
     const getc = (p = FB) => {
         const h = fh(p);
-        if (h.r && h.p < h.f.n) return h.f.d[h.p++];
+        if (h.r && h.p < h.f.n) {
+          if (p === FB) heard(h.p + 1);
+          return h.f.d[h.p++];
+        }
+        if (p === FB) outOfInput();
         h.eof = true;
-        if (p === FB) starved = true;
         return -1;
       },
       ungetc = (p = FB) => {
@@ -4491,11 +4511,12 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
       const h = fh(p);
       if (!h.r) return new Uint8Array(0);
       const b = h.f.d.slice(h.p, Math.min(h.f.n, h.p + n));
-      h.p += b.length;
+      if (p === FB) heard(h.p + b.length);
       if (b.length < n) {
+        if (p === FB) outOfInput();
         h.eof = true;
-        if (p === FB) starved = true;
       }
+      h.p += b.length;
       return b;
     };
     bi("fflush", I, [FL], () => 0);
@@ -4556,7 +4577,10 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
       return a[2].v;
     });
     bi("read", T.long, [I, vp, Z], (a) => {
-      const b = take(FB, N(a[2].v));
+      const h = fhs[0],
+        nl = h.f.d.indexOf(10, h.p),
+        rest = (nl < 0 ? h.f.n : nl + 1) - h.p; // like a keyboard, read() gives one line at a time
+      const b = take(FB, rest > 0 ? Math.min(N(a[2].v), rest) : N(a[2].v));
       if (b.length) putBytes(a[1].v, { d: b, s: new Uint8Array(b.length).fill(1) });
       return big(b.length);
     });
@@ -4859,7 +4883,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
     });
     const t0 = Date.now();
     bi("time", T.long, [ptr(T.long)], (a) => {
-      const v = big(Math.floor(Date.now() / 1000));
+      const v = big(Math.floor((now + Date.now() - t0) / 1000));
       if (a[0].v) SV.i8(a[0].v, v);
       return v;
     });
@@ -5018,6 +5042,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
       } catch (e) {
         if (e instanceof Exit) end = { k: "exit", m: `Program finished with exit code ${e.code}.`, c: e.code };
         else if (e instanceof Limit) end = { k: "limit", m: e.message };
+        else if (e instanceof Wait) end = { k: "input", m: "" };
         else if (e instanceof Fault)
           end = {
             k: "crash",
@@ -5044,6 +5069,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
       if (!steps.length) return { compile: end.m, line: null };
       if (end.k === "crash") {
         record(cur?.l || steps.at(-1).l, "crash");
+      } else if (end.k === "input") {
+        if (steps.at(-1).o !== outN) steps.push({ ...steps.at(-1), e: "input", o: outN }); // so its question is on screen
       } else if (end.k === "exit") {
         if (frames.length) record(cur.l, "exit");
         else if (steps.at(-1).o === outN && !pending.length) steps.at(-1).e = "exit";
@@ -5070,6 +5097,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20) {
           leak: end.k === "exit" ? blocks.reduce((a, b) => (b.st ? a : [a[0] + 1, a[1] + b.n]), [0, 0]) : null,
         },
         out: out.slice(0, Math.min(outN, 1 << 20)),
+        echo,
         warn: warns,
       };
     };
@@ -5080,7 +5108,7 @@ else
   onmessage = (e) => {
     let r;
     try {
-      r = runC(e.data.code, e.data.stdin, e.data.steps, false, e.data.secs);
+      r = runC(e.data.code, e.data.stdin, e.data.steps, false, e.data.secs, e.data);
     } catch (x) {
       r = {
         compile:
