@@ -1,0 +1,20 @@
+first
+back 7 6
+2 200
+1 0xffffffffffffffff 1
+1
+0xdeadbeefcafebabe deadbeefcafebabf
+0xdeadbeefcafebabe 0xffffffffffffffff
+flexible
+1 1
+plain
+3 args
+1 -2147483648 0 12
+yes
+neg
+7
+vm 9
+i0 v2
+i1 v2
+i2 v2
+|0

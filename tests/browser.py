@@ -1,0 +1,71 @@
+"""Opens Stepframe in a real browser and uses it: every example, Play, share links, the arrow styles and the theme.
+    pip install playwright && playwright install firefox
+    python3 tests/browser.py firefox        (or chromium, or webkit)
+"""
+import base64, functools, http.server, json, pathlib, sys, threading, zlib
+from playwright.sync_api import sync_playwright
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(ROOT.parent)))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+URL = f"http://127.0.0.1:{server.server_port}/{ROOT.name}/"          # in a subfolder, as on GitHub Pages
+failed = []
+
+def check(name, ok, detail=""):
+    print("ok  " if ok else "FAIL", name, "" if ok else detail)
+    if not ok: failed.append(name)
+
+def idle(page):
+    page.wait_for_function("() => document.querySelector('#run').textContent === 'Run'", timeout=120000)
+    page.wait_for_timeout(100)
+
+def link(data):
+    c = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return URL + "#s=" + base64.urlsafe_b64encode(c.compress(json.dumps(data).encode()) + c.flush()).decode().rstrip("=")
+
+with sync_playwright() as p:
+    kind, extra = (sys.argv[1:] + ["chromium"])[0], {"executable_path": sys.argv[2]} if len(sys.argv) > 2 else {}
+    browser = getattr(p, kind).launch(**extra)
+    errors = []
+    def open_page(url=URL, **how):
+        page = browser.new_context(**{"viewport": {"width": 1280, "height": 760}, **how}).new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)[:200]))
+        page.goto(url); idle(page)
+        return page
+
+    page = open_page(); page.wait_for_timeout(400)
+    check("a first visit says what this is", "every line of C or Python" in page.inner_text("#msg"), page.inner_text("#msg"))
+    for lang in ("c", "python"):
+        page.click(f"[data-l={lang}]")
+        for i in range(page.evaluate(f"EXAMPLES.{lang}.length")):
+            page.select_option("#examples", str(i)); idle(page)
+            steps, name = page.evaluate("T ? T.steps.length : 0"), page.evaluate(f"EXAMPLES.{lang}[{i}][0]")
+            page.evaluate("go(1e9)")
+            wide = page.evaluate("(() => { const v = document.querySelector('#view'); return v.scrollWidth - v.clientWidth; })()")
+            check(f"{lang}: {name}", steps > 5 and wide <= 0, f"{steps} steps, {wide} px too wide, {page.inner_text('#msg')[:120]}")
+
+    page.click("[data-l=c]"); page.select_option("#examples", "1"); idle(page)
+    page.select_option("#speed", "30"); page.click("#play"); page.wait_for_function("() => at === T.steps.length - 1", timeout=20000); page.wait_for_timeout(100)
+    check("Play runs to the end and stops", page.inner_text("#play") == "Play")
+
+    for style in ("two", "box", "band", "trail", "spot", "flow"):
+        page.evaluate("go(4)"); page.click("#pick"); page.click(f"#styles label:has([value={style}])"); page.wait_for_timeout(900)
+        check(f"arrow style {style}", page.evaluate("document.querySelector('#edin').dataset.mark") == style and page.evaluate("document.querySelector('.band.next').style.transform === `translateY(${lineY(marks.next)}px)`"))
+
+    before = page.evaluate("getComputedStyle(document.body).backgroundColor"); page.click("#theme")
+    check("the theme button changes the theme", page.evaluate("getComputedStyle(document.body).backgroundColor") != before)
+
+    source = 'int main(void) {\n\tchar s[] = "caf\u00e9 \u65e5\u672c";\n    return s[0];\n}\n'
+    page.evaluate("s => { replaceCode(s, 'x'); run(); }", source); idle(page); page.evaluate("go(2)"); page.click("#share")
+    page.wait_for_function("() => document.querySelector('#link').value"); shared = page.input_value("#link")
+    other = open_page(shared); other.wait_for_function("() => T"); idle(other)
+    check("a share link opens the same code at the same step", other.input_value("#code") == source and other.evaluate("at") == 2)
+    check("a cut link says so", "damaged" in open_page(shared[:-9]).inner_text("#msg"))
+    probe = "from pyodide.code import run_js\nfor n in 'fetch XMLHttpRequest WebSocket caches indexedDB importScripts Worker'.split():\n    assert run_js(f'typeof self.{n}') == 'undefined', n\nimport sqlite3\nprint('shut')\n"
+    other = open_page(link({"l": "python", "c": probe})); other.wait_for_function("() => T", timeout=120000); idle(other); other.evaluate("go(1e9)")
+    check("Python cannot reach the network or this site's storage", other.inner_text("#out").strip() == "shut", other.inner_text("#msg"))
+    check("no errors on the page", not errors, errors[:3])
+    browser.close()
+print(f"{len(failed)} failed" if failed else "all passed"); sys.exit(bool(failed))

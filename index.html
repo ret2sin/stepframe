@@ -1,0 +1,1417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stepframe</title>
+<meta name="description" content="See what every line of C or Python does to memory. Runs in your browser, with no limit on the length of the code and room for large arrays.">
+<meta property="og:title" content="Stepframe"><meta property="og:description" content="See what every line of C or Python does to memory.">
+<script>/* before the first paint, so a chosen theme never flashes */ try { const t = localStorage.getItem("sf.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.look = t; } catch {}</script>
+<style>
+/* Each colour has one meaning: green ran, orange runs next, yellow changed, blue points somewhere, red went wrong. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ecebe8, #16181a);
+  --pane: light-dark(#fff, #202326);
+  --sunk: light-dark(#f6f5f3, #1a1d1f);
+  --line: light-dark(#cfccc6, #3e4347);
+  --ink: light-dark(#1b1e20, #e8e9ea);
+  --dim: light-dark(#5a5f63, #a3aab0);
+  --ran: light-dark(#0a7566, #55c9b2);
+  --ranbg: light-dark(#d7efe9, #163d38);
+  --next: light-dark(#a34104, #ffa366);
+  --nextbg: light-dark(#ffe5d1, #4a2d1b);
+  --chg: light-dark(#ffe88a, #665510);
+  --ptr: light-dark(#2457c5, #8ab0ff);
+  --bad: light-dark(#b01e2b, #ff8f96);
+  --badbg: light-dark(#fbe3e4, #46191d);
+  --kw: light-dark(#75389f, #cda4f5);
+  --str: light-dark(#256f2e, #93d19c);
+  --num: light-dark(#9b4208, #f2b380);
+  --mono:
+    ui-monospace, "Cascadia Code", "JetBrains Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono",
+    monospace;
+  --ui: system-ui, "Segoe UI", Roboto, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+  --code: 13px;
+  --lh: 20px;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+/* The reader's own choice, from the sun and moon button. A site that hosts this page may set color-scheme inline on the root, and only !important beats that. */
+:root[data-look="light"] {
+  color-scheme: light !important;
+}
+:root[data-look="dark"] {
+  color-scheme: dark !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.45 var(--ui);
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+select {
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 11px;
+  min-height: 32px;
+  cursor: pointer;
+}
+button:hover:not(:disabled),
+select:hover {
+  border-color: var(--dim);
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--ptr);
+  outline-offset: 1px;
+}
+input[type="number"],
+input[type="text"] {
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 7px;
+  min-height: 32px;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.link {
+  border: 0;
+  background: none;
+  padding: 0;
+  min-height: 0;
+  color: var(--ptr);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  flex-wrap: wrap;
+}
+h1 {
+  font-size: 17px;
+  line-height: 1.2;
+  margin: 0 8px 0 0;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.seg {
+  display: flex;
+}
+.seg button {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.seg button:first-child {
+  border-radius: 4px 0 0 4px;
+  margin: 0;
+}
+.seg button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+.seg [aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--pane);
+  border-color: var(--ink);
+}
+#run {
+  background: var(--ran);
+  border-color: var(--ran);
+  color: var(--pane);
+  font-weight: 650;
+  min-width: 78px;
+}
+#run.busy {
+  background: var(--pane);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+header label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--dim);
+}
+#max {
+  width: 84px;
+}
+#examples {
+  max-width: 130px;
+}
+.push {
+  margin-left: auto;
+}
+#more {
+  display: none;
+}
+#shareit {
+  position: relative;
+}
+#sharebox {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 6px);
+  z-index: 26;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  background: var(--pane);
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgb(0 0 0/0.22);
+}
+#sharebox p {
+  margin: 8px 2px 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+#link {
+  width: 100%;
+  font: 13px var(--mono);
+}
+#theme {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+}
+#theme svg {
+  overflow: visible;
+}
+#theme * {
+  transition:
+    transform 0.35s cubic-bezier(0.3, 1.3, 0.5, 1),
+    opacity 0.2s;
+  transform-origin: 12px 12px;
+}
+#theme .disc {
+  fill: currentColor;
+}
+#theme .rays {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  fill: none;
+}
+#theme.dark .disc {
+  transform: scale(1.8);
+}
+#theme.dark .rays {
+  transform: rotate(60deg) scale(0.3);
+  opacity: 0;
+}
+#theme.dark .bite {
+  transform: translate(-9px, 6px);
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0 12px 12px;
+}
+#left {
+  width: 42%;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+#split {
+  width: 24px;
+  flex: none;
+  cursor: col-resize;
+  touch-action: none;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: linear-gradient(var(--dim), var(--dim)) center/3px 36px no-repeat;
+}
+#right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  position: relative;
+}
+
+/* editor: a transparent text box over highlighted text */
+#ed {
+  flex: 1;
+  min-height: 130px;
+  position: relative;
+  overflow: auto;
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: var(--code)/var(--lh) var(--mono);
+  font-variant-ligatures: none;
+  tab-size: 4;
+}
+#ed:focus-within {
+  border-color: var(--ptr);
+}
+#ed.drop {
+  outline: 3px dashed var(--ptr);
+  outline-offset: -3px;
+}
+#edin {
+  position: relative;
+  display: flex;
+  min-height: 100%;
+  width: max-content;
+  min-width: 100%;
+}
+#gut {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  flex: none;
+  background: var(--sunk);
+  border-right: 1px solid var(--line);
+  color: var(--dim);
+}
+#gut button {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--lh);
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0 30px 0 0;
+  text-align: right;
+  font: inherit;
+  transition: color 0.16s;
+}
+#gut button::before {
+  position: absolute;
+  left: 5px;
+  font-size: 11px;
+}
+#gut button:hover::before {
+  content: "●";
+  color: var(--line);
+}
+#gut .bp::before,
+#gut .bp:hover::before {
+  content: "●";
+  color: var(--bad);
+}
+#nums .ran {
+  color: var(--ran);
+  font-weight: 700;
+}
+#nums .next {
+  color: var(--next);
+  font-weight: 700;
+}
+#nums .err {
+  color: var(--bad);
+  font-weight: 700;
+}
+/* the flow line: from the line that just ran to the line that runs next. app.js moves it. */
+.band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: var(--lh);
+  opacity: 0;
+  transition:
+    opacity 0.16s,
+    background-color 0.16s;
+  will-change: transform;
+}
+.band.ran {
+  background: var(--ranbg);
+}
+.band.next {
+  background: var(--nextbg);
+}
+.bad .band.next {
+  background: var(--badbg);
+}
+#flow {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 26px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+#rail {
+  fill: none;
+  stroke: url(#fade);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+#dot,
+#tip,
+#rail {
+  opacity: 0;
+  transition:
+    opacity 0.16s,
+    fill 0.16s;
+}
+#dot {
+  fill: var(--ran);
+}
+#tip {
+  fill: var(--next);
+}
+#fade stop {
+  transition: stop-color 0.16s;
+}
+#fade :first-child {
+  stop-color: var(--ran);
+}
+#fade :last-child {
+  stop-color: var(--next);
+}
+.bad #tip {
+  fill: var(--bad);
+}
+.bad #fade :last-child {
+  stop-color: var(--bad);
+}
+.has-ran .band.ran,
+.has-ran #dot,
+.has-ran #tip0,
+.has-next .band.next,
+.has-next #tip,
+.has-next #rail,
+.has-ran .box.ran,
+.has-next .box.next {
+  opacity: 1;
+}
+/* the Arrow style menu puts data-mark on #edin */
+#tip0 {
+  fill: var(--ran);
+  opacity: 0;
+  transition: opacity 0.16s;
+}
+#edin:not([data-mark="two"]) #tip0,
+[data-mark="two"] #dot,
+:is([data-mark="box"], [data-mark="band"]) #flow,
+:is([data-mark="box"], [data-mark="spot"]) .band,
+#edin:not([data-mark="box"]) .box {
+  display: none;
+}
+.box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: var(--lh);
+  border: 2px solid var(--ran);
+  border-radius: 5px;
+  opacity: 0;
+  transition:
+    opacity 0.16s,
+    border-color 0.16s;
+  will-change: transform, width;
+}
+.box.next {
+  border-color: var(--next);
+}
+.bad .box.next {
+  border-color: var(--bad);
+}
+.ghost {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--lh);
+  background: var(--ranbg);
+  transition: opacity 0.2s;
+}
+#gut .ghost::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  top: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ran);
+}
+[data-mark="spot"]:is(.has-ran, .has-next) #hl {
+  mask:
+    linear-gradient(#000 0 0) 0 var(--a) / 100% var(--lh) no-repeat,
+    linear-gradient(#000 0 0) 0 var(--b) / 100% var(--lh) no-repeat,
+    linear-gradient(rgb(0 0 0/0.42) 0 0);
+}
+#wrap {
+  position: relative;
+  flex: 1;
+}
+#hl,
+#code,
+#wide {
+  margin: 0;
+  padding: 6px 18px 6px 10px;
+  white-space: pre;
+  font: inherit;
+  font-variant-ligatures: none;
+  tab-size: 4;
+  letter-spacing: 0;
+  border: 0;
+}
+#wide {
+  height: 0;
+  padding-block: 0;
+  visibility: hidden;
+  overflow: hidden;
+}
+#hl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+#code {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  background: none;
+  color: transparent;
+  caret-color: var(--ink);
+  overflow: hidden;
+  outline: 0;
+  border-radius: 0;
+}
+#code::selection {
+  background: color-mix(in srgb, var(--ptr) 30%, transparent);
+}
+@supports (-webkit-touch-callout: none) {
+  #code {
+    padding-left: 7px;
+  }
+}
+.k {
+  color: var(--kw);
+}
+.s {
+  color: var(--str);
+}
+.n {
+  color: var(--num);
+}
+.c {
+  color: var(--dim);
+  font-style: italic;
+}
+
+.key {
+  display: flex;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--dim);
+  font-size: 13px;
+}
+.pick {
+  position: relative;
+  margin-left: auto;
+}
+#pick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 140px;
+  min-height: 28px;
+  padding: 2px 9px 2px 7px;
+  color: var(--ink);
+}
+#pick span {
+  flex: 1;
+  text-align: left;
+}
+#pick svg {
+  flex: none;
+}
+#pick::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 1px 3px 0;
+  border: solid;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+#styles {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 25;
+  width: 264px;
+  max-width: calc(100vw - 24px);
+  padding: 5px;
+  background: var(--pane);
+  color: var(--ink);
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgb(0 0 0/0.22);
+}
+#styles label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  line-height: 1.3;
+}
+#styles label:hover {
+  background: var(--sunk);
+}
+#styles label:has([type="radio"]:checked) {
+  background: var(--ranbg);
+}
+#styles label:has(:focus-visible) {
+  outline: 2px solid var(--ptr);
+  outline-offset: -2px;
+}
+#styles [type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+#styles svg {
+  flex: none;
+}
+#styles small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+}
+#styles .glide {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 4px 4px;
+  margin-top: 5px;
+  padding: 9px 8px 7px;
+}
+#glide {
+  accent-color: var(--ran);
+  width: 16px;
+  height: 16px;
+  margin: 0 16px;
+}
+.key b {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+  margin-right: 5px;
+  border-radius: 2px;
+}
+.io {
+  display: flex;
+  gap: 8px;
+  height: 22%;
+  min-height: 92px;
+}
+.io > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.io label,
+.io h2 {
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 400;
+  margin: 0 0 2px;
+}
+#out,
+#stdin {
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  background: var(--pane);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font: 13px/18px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  resize: none;
+}
+
+/* step controls */
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  background: var(--pane);
+}
+#go-next {
+  background: var(--ink);
+  color: var(--pane);
+  border-color: var(--ink);
+  min-width: 72px;
+}
+#sl {
+  flex: 1;
+  min-width: 90px;
+  accent-color: var(--ran);
+  height: 32px;
+  margin: 0;
+}
+#play {
+  min-width: 66px;
+}
+#speed {
+  padding: 5px 4px 5px 7px;
+  min-width: 62px;
+}
+#pos {
+  font-variant-numeric: tabular-nums;
+  min-width: 118px;
+  text-align: right;
+  color: var(--dim);
+}
+#now {
+  display: none;
+}
+#msg {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  max-height: 38%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  flex: none;
+}
+#msg:empty {
+  display: none;
+}
+#msg p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+#msg p + p {
+  margin-top: 3px;
+}
+#msg .bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+#msg .soft {
+  color: var(--dim);
+}
+#msg .hello {
+  border-left: 4px solid var(--ran);
+  background: var(--ranbg);
+  padding: 6px 10px;
+  margin: 0 0 4px;
+}
+#msg a {
+  color: var(--ptr);
+}
+#msg .note {
+  border-left: 4px solid var(--bad);
+  background: var(--badbg);
+  padding: 4px 10px;
+  margin: 0 0 4px;
+}
+#msg pre {
+  margin: 0;
+  font: 13px/18px var(--mono);
+  white-space: pre-wrap;
+  color: var(--bad);
+}
+#msg details {
+  color: var(--dim);
+}
+#msg details pre {
+  color: var(--dim);
+  margin-top: 4px;
+}
+#msg progress {
+  width: min(320px, 100%);
+  accent-color: var(--ran);
+  display: block;
+  margin-top: 6px;
+}
+
+/* drawing */
+#view {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  min-height: 0;
+}
+#stage {
+  position: relative;
+  display: flex;
+  gap: 56px;
+  padding: 12px;
+  min-height: 100%;
+  align-items: flex-start;
+}
+#stage.old {
+  opacity: 0.4;
+}
+#fr {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#hp {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 34px;
+  align-items: flex-start;
+  align-content: flex-start;
+  min-width: 0;
+}
+#arrows {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 5;
+  overflow: visible;
+}
+#arrows path {
+  fill: none;
+  stroke: var(--ptr);
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
+#arrows .hot {
+  stroke-width: 3;
+  opacity: 1;
+}
+#arrows .tip {
+  fill: var(--ptr);
+  stroke: none;
+  opacity: 1;
+}
+.empty {
+  color: var(--dim);
+  padding: 24px 16px;
+  max-width: 46ch;
+  margin: 0;
+}
+.frame {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: 4px;
+  background: var(--sunk);
+  padding: 6px 10px 8px;
+}
+.frame.top {
+  border-left-color: var(--next);
+}
+.frame h3,
+.obj h3 {
+  font-size: 13px;
+  line-height: 18px;
+  margin: 0 0 4px;
+  font-weight: 650;
+}
+h3 i {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--dim);
+}
+.gap {
+  color: var(--dim);
+  padding: 0 14px;
+}
+.var {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  font: 13px/20px var(--mono);
+  flex-wrap: wrap;
+}
+.var.big {
+  display: block;
+}
+.imp {
+  color: var(--dim);
+  font-size: 13px;
+}
+.nm {
+  flex: none;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ty,
+.ad {
+  color: var(--dim);
+  font-size: 12px;
+}
+h3 .ad {
+  font: 12px/18px var(--mono);
+}
+.v {
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--pane);
+  padding: 0 6px;
+  min-width: 26px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 122px;
+  overflow: auto;
+  cursor: pointer;
+}
+.un {
+  color: var(--dim);
+}
+.chg {
+  background: var(--chg);
+}
+.p {
+  color: var(--ptr);
+}
+.dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ptr);
+}
+.obj {
+  max-width: 100%;
+  min-width: 0;
+}
+.obj.freed h3 b {
+  color: var(--bad);
+}
+.obj.freed .g,
+.obj.freed .st {
+  opacity: 0.6;
+  border-style: dashed;
+}
+.txt {
+  font: 13px/20px var(--mono);
+  color: var(--str);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  max-height: 62px;
+  overflow: auto;
+  margin-bottom: 2px;
+}
+.st {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--pane);
+  padding: 2px 8px;
+  width: max-content;
+  max-width: 100%;
+}
+.st .v {
+  border-color: transparent;
+  padding: 0 4px;
+}
+.g {
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--pane);
+  display: grid;
+  font: 13px/22px var(--mono);
+  font-variant-ligatures: none;
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+}
+.g .hd,
+.g .gu,
+.g .bd {
+  position: relative;
+  overflow: hidden;
+}
+.g .bd::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+.g .bd::-webkit-scrollbar-track,
+.g .bd::-webkit-scrollbar-corner {
+  background: var(--sunk);
+}
+.g .bd::-webkit-scrollbar-thumb {
+  background: var(--dim);
+  border: 3px solid var(--sunk);
+  border-radius: 6px;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .g .bd {
+    scrollbar-width: thin;
+    scrollbar-color: var(--dim) var(--sunk);
+  }
+}
+.g .hd,
+.g .gu,
+.g .co {
+  background: var(--sunk);
+  color: var(--dim);
+  font-size: 12px;
+}
+.g .hd {
+  border-bottom: 1px solid var(--line);
+  height: 20px;
+  line-height: 19px;
+}
+.g .gu {
+  border-right: 1px solid var(--line);
+}
+.g .co {
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+.g .cell {
+  position: absolute;
+  height: 22px;
+  text-align: center;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  overflow: hidden;
+  white-space: pre;
+  padding: 0 3px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.g .cell.l {
+  text-align: left;
+}
+.g .hd > div > div,
+.g .gu > div > div {
+  position: absolute;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.g .hd > div > div {
+  text-align: center;
+}
+.g .gu > div > div {
+  right: 0;
+  padding-right: 6px;
+  text-align: right;
+  height: 22px;
+}
+.g .find {
+  outline: 2px solid var(--next);
+  outline-offset: -2px;
+}
+.tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 3px 0;
+  font-size: 13px;
+  color: var(--dim);
+}
+.tools button {
+  padding: 0 8px;
+  min-height: 24px;
+  font-size: 13px;
+}
+.tools input {
+  width: 104px;
+  min-height: 24px;
+  padding: 0 6px;
+  font-size: 13px;
+}
+#peek {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 9;
+  background: var(--pane);
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  padding: 8px 40px 8px 12px;
+  max-height: 40%;
+  overflow: auto;
+  font: 13px/19px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#peek button {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  min-height: 26px;
+  padding: 0 9px;
+}
+
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--pane);
+  color: var(--ink);
+  max-width: 660px;
+  width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  padding: 20px 24px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+dialog::backdrop {
+  background: rgb(0 0 0/0.45);
+}
+dialog h2 {
+  font-size: 21px;
+  line-height: 1.2;
+  margin: 0 0 10px;
+}
+dialog h3 {
+  font-size: 15px;
+  margin: 18px 0 4px;
+}
+dialog p,
+dialog ul {
+  margin: 0 0 8px;
+}
+dialog ul {
+  padding-left: 20px;
+}
+dialog a {
+  color: var(--ptr);
+}
+dialog dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0;
+}
+dialog dd {
+  margin: 0;
+}
+kbd {
+  font: 13px var(--mono);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 6px;
+  background: var(--sunk);
+  white-space: nowrap;
+}
+#shut {
+  position: sticky;
+  float: right;
+  top: 0;
+}
+
+@media (max-width: 860px) {
+  html,
+  body {
+    height: auto;
+  }
+  body {
+    min-height: 100%;
+  }
+  main {
+    flex-direction: column;
+    gap: 10px;
+    padding-bottom: 0;
+  }
+  #left,
+  #right {
+    display: contents;
+  }
+  #split {
+    display: none;
+  }
+  #ed {
+    order: 1;
+    flex: none;
+    height: min(44vh, 360px);
+    max-height: none;
+  }
+  .key {
+    order: 2;
+  }
+  #msg {
+    order: 3;
+    background: var(--pane);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    max-height: none;
+  }
+  #view {
+    order: 4;
+    flex: none;
+    overflow: visible;
+    background: var(--pane);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    min-height: 200px;
+  }
+  #stage {
+    min-height: 200px;
+  }
+  .io {
+    order: 5;
+    height: auto;
+    min-height: 130px;
+    margin-bottom: 10px;
+  }
+  #bar {
+    order: 6;
+    position: sticky;
+    bottom: 0;
+    z-index: 20;
+    margin: 0 -12px;
+    border: solid var(--line);
+    border-width: 1px 0 0;
+    padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+  }
+  #bar button {
+    flex: 1 1 auto;
+    padding: 5px 6px;
+  }
+  #play {
+    min-width: 58px;
+  }
+  #sl {
+    flex: 1 1 calc(100% - 90px);
+    order: -2;
+  }
+  #speed {
+    order: -1;
+  }
+  #pos {
+    order: -4;
+    min-width: 0;
+    text-align: left;
+  }
+  #now {
+    display: block;
+    order: -3;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 13px/20px var(--mono);
+    text-align: right;
+  }
+  #peek {
+    position: fixed;
+    bottom: 150px;
+    z-index: 30;
+  }
+  .push {
+    margin-left: 0;
+  }
+  header {
+    position: relative;
+  }
+  #shareit {
+    position: static;
+  }
+  #sharebox {
+    left: 12px;
+    right: 12px;
+    top: calc(100% - 2px);
+    width: auto;
+    max-width: 480px;
+  }
+  #more {
+    display: block;
+  }
+  header:not(.open) .opt {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  #bar button {
+    padding: 5px 2px;
+  }
+  #bar #go-next,
+  #bar #play {
+    min-width: 0;
+  }
+}
+@media (pointer: coarse) {
+  :root {
+    --code: 16px;
+    --lh: 24px;
+  }
+  button,
+  select,
+  input[type="number"],
+  input[type="text"] {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  #theme {
+    width: 44px;
+  }
+  #sl {
+    height: 44px;
+  }
+  #stdin {
+    font-size: 16px;
+  }
+  .tools button,
+  .tools input {
+    min-height: 36px;
+    font-size: 16px;
+  }
+  .tools input {
+    width: 136px;
+  }
+  #pick {
+    min-height: 36px;
+    min-width: 158px;
+  }
+  #gut button {
+    min-height: 0;
+  }
+  .link {
+    min-height: 32px;
+    font-size: inherit;
+  }
+  .hello .link {
+    min-height: 0;
+    padding: 8px 6px;
+    margin: -8px 0;
+  }
+  #peek button {
+    min-height: 36px;
+  }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Stepframe</h1>
+  <div class="seg" role="group" aria-label="Language"><button data-l="c">C</button><button data-l="python">Python</button></div>
+  <button id="run" title="Ctrl+Enter">Run</button>
+  <select id="examples" aria-label="Load an example"></select>
+  <button id="open" class="opt">Open file</button><input id="file" type="file" accept=".c,.h,.py,.txt" hidden aria-label="Open file">
+  <div id="shareit" class="opt"><button id="share" aria-expanded="false" aria-controls="sharebox">Share</button><div id="sharebox" hidden><input type="text" id="link" readonly aria-label="Share link"><p id="shared" role="status"></p></div></div>
+  <button id="more" aria-expanded="false">Options</button>
+  <label class="push opt" for="max">Step limit <input id="max" type="number" min="10" max="50000" step="1000" value="5000"></label>
+  <select id="mode" class="opt" aria-label="What to show for each value"></select>
+  <button id="help">Help</button>
+  <button id="theme"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><mask id="moon"><rect x="-6" y="-6" width="36" height="36" fill="#fff"/><circle class="bite" cx="26" cy="2" r="7.5" fill="#000"/></mask>
+    <g mask="url(#moon)"><circle class="disc" cx="12" cy="12" r="5"/></g><path class="rays" d="M12 1.5v2.5M12 20v2.5M1.5 12h2.5M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg></button>
+</header>
+<main>
+  <section id="left" aria-label="Code">
+    <div id="ed"><div id="edin"><div id="gut"><i class="band ran"></i><i class="band next"></i><div id="nums"></div>
+      <svg id="flow" aria-hidden="true"><defs><linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0"/><stop offset="1"/></linearGradient></defs><path id="rail"/><circle id="dot" cx="17" r="3.5"/><path id="tip0" d="M0 0L-10 5.5Q-7.5 0 -10 -5.5Z"/><path id="tip" d="M0 0L-10 5.5Q-7.5 0 -10 -5.5Z"/></svg></div><div id="wrap"><i class="band ran"></i><i class="band next"></i><i class="box ran"></i><i class="box next"></i><pre id="wide" aria-hidden="true"></pre><pre id="hl" aria-hidden="true"></pre>
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Code" aria-describedby="edhelp"></textarea></div></div></div>
+    <span id="edhelp" class="sr">Tab indents. Press Escape, then Tab, to leave the editor. F9 sets a breakpoint on the current line.</span>
+    <div class="key"><span><b style="background:var(--ran)"></b>Just ran</span><span><b style="background:var(--next)"></b>Runs next</span><span><b style="background:var(--chg)"></b>Changed</span><span><b style="background:var(--ptr);border-radius:50%"></b>Points to</span>
+      <div class="pick"><button id="pick" title="Arrow style" aria-expanded="false" aria-controls="styles">Arrow style</button><div id="styles" role="group" aria-label="Arrow style" hidden></div></div></div>
+    <div class="io"><div><label for="stdin">Input (stdin)</label><textarea id="stdin" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea></div><div><h2 id="outh">Output</h2><pre id="out" tabindex="0" role="region" aria-labelledby="outh"></pre></div></div>
+  </section>
+  <button id="split" aria-label="Resize the code panel. Use the left and right arrow keys."></button>
+  <section id="right" aria-label="Memory">
+    <div id="bar">
+      <button data-go="first">First</button><button data-go="prev" title="Left arrow">Back</button><button data-go="next" id="go-next" title="Right arrow">Next</button><button data-go="last">Last</button>
+      <button id="play" title="Space">Play</button><select id="speed" title="Steps per second" aria-label="Speed, in steps per second"><option value="1">1/s</option><option value="2">2/s</option><option value="5">5/s</option><option value="15">15/s</option><option value="30">30/s</option></select>
+      <button data-go="pbp" title="Shift+Left arrow" hidden>Previous breakpoint</button><button data-go="nbp" title="Shift+Right arrow" hidden>Next breakpoint</button>
+      <input type="range" id="sl" min="0" max="0" value="0" aria-label="Step"><span id="now"></span><span id="pos"></span>
+    </div>
+    <div id="msg" role="status"></div>
+    <div id="view" tabindex="0" role="region" aria-label="Memory at this step"><div id="stage"></div></div>
+    <div id="peek" hidden></div>
+  </section>
+</main>
+<div id="say" class="sr" aria-live="polite"></div>
+<dialog id="about" aria-labelledby="abouth">
+  <button id="shut">Close</button>
+  <h2 id="abouth">See what every line does</h2>
+  <p>Type or paste C or Python, or pick an example, then press Run. Move through the run, or press Play, and watch the stack, the heap, pointers and arrays change.</p>
+  <ul>
+    <li>Large arrays wrap into numbered rows and scroll in place. <b>Go to index</b> jumps to one element.</li>
+    <li>Click a line number to set a breakpoint, then jump between the times that line runs.</li>
+    <li>Click any value to read all of it, with its type and address.</li>
+    <li>A question mark is memory that nothing was stored in yet.</li>
+  </ul>
+  <h3>Keys</h3>
+  <dl><dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Run, or stop</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back and Next, outside the editor</dd><dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous and next breakpoint</dd><dt><kbd>Space</kbd></dt><dd>Play or pause, when no button is selected</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First and last step</dd><dt><kbd>F9</kbd></dt><dd>Breakpoint on the current line</dd><dt><kbd>Esc</kbd></dt><dd>Leave the editor</dd></dl>
+  <h3>C</h3>
+  <p>C runs in an interpreter made for this page, not in gcc. It follows C17 with the common GNU extensions, and uses the type sizes, struct layout and stack direction of 64-bit Linux. It also reports mistakes that real C lets pass: indexes outside an array, memory used after free, values read before they were set, and text that overflows its buffer.</p>
+  <p>Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported. Files that a program opens exist only in memory.</p>
+  <h3>Python</h3>
+  <p>Python is CPython 3.14, compiled for browsers by Pyodide. It has the standard library, but not packages such as numpy. <code>sleep()</code> returns at once. Threads, other processes and the network do not work here.</p>
+  <h3>Limits</h3>
+  <p>A run stops after 50,000 steps or 20 seconds. Code can be as long as you like. Functions can be about 1,000 calls deep. For C arrays the first 16 MB are kept, and for Python lists the first 65,536 items.</p>
+  <h3>Privacy</h3>
+  <p>Your code runs in this browser and is not sent anywhere. It is kept in this browser’s storage so that it is here when you come back. A share link holds the code itself, so anyone who has the link can read it.</p>
+  <h3>Found a mistake?</h3>
+  <p>If a result differs from what gcc or Python would give, please say so. <span id="bug"></span> on GitHub.</p>
+  <h3>Credits</h3>
+  <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0) and <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
+</dialog>
+<script src="examples.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

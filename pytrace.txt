@@ -1,0 +1,384 @@
+"""Stepframe: runs a Python program under sys.monitoring and records its state before every line.
+
+pyworker.js loads this file into Pyodide (CPython compiled to WebAssembly) and calls run().
+The recording is a dict of tables. Steps refer to frames, heap chunks and values by index, so
+anything that does not change between steps is stored once.
+"""
+import sys, io, json, base64, time, os, re, shutil, builtins, enum, traceback, collections, types as T
+import asyncio
+from operator import is_
+
+globals().update({k: v for k, v in vars(builtins).items() if not k.startswith("__")})   # keep working if a program replaces len() and friends
+
+CODE = "main.py"
+CHUNK, CAP, STR_CAP, OBJ_CAP = 64, 65536, 10000, 3000     # items per chunk; most items, characters and objects recorded
+PRIM = {int, float, complex, bool, str, bytes, type(None), type(...), type(NotImplemented), range, slice}
+SEQ = {list: "list", tuple: "tuple", set: "set", frozenset: "frozenset", collections.deque: "deque", bytearray: "bytearray"}
+KINDS = set(SEQ.values())
+CALLABLE = (T.FunctionType, T.BuiltinFunctionType, T.MethodType, T.MethodWrapperType, staticmethod, classmethod, property)
+QUIET = (StopIteration, StopAsyncIteration, GeneratorExit)
+dumps, real_time = json.dumps, time.monotonic
+mon, E, TOOL = sys.monitoring, sys.monitoring.events, sys.monitoring.DEBUGGER_ID
+ASYNC = 0x80 | 0x100 | 0x200                               # code flags of coroutines and async generators
+ROOM = 200                                                # extra recursion depth for the recorder itself
+
+
+class Stop(BaseException):
+    """Raised inside the traced program to end it once a limit is reached."""
+
+
+# ---------- recording ----------
+
+class Table:
+    """Unique JSON values, kept as text. add() returns the index of an equal entry, or adds one."""
+    def __init__(self): self.ids = {}
+    def add(self, value):
+        key = dumps(value, separators=(",", ":"))
+        i = self.ids.get(key)
+        if i is None: i = self.ids[key] = len(self.ids)
+        return i
+    def text(self): return "[" + ",".join(self.ids) + "]"
+
+
+def same(old, now):
+    """True when two collections hold the very same objects in the same order."""
+    return len(old) == len(now) and all(map(is_, old, now))
+
+
+def clip(s): return s if len(s) <= STR_CAP else f"{s[:STR_CAP]}… ({len(s):,} characters)"
+
+
+def safe_repr(o):
+    try: return re.sub(r" at 0x[0-9a-fA-F]+", "", clip(repr(o)))
+    except Exception as e: return f"<repr() raised {type(e).__name__}>"
+
+
+# A program's classes can override attribute access, so read these the way the interpreter does.
+name_of, mro_of, vars_of = (type.__dict__[k].__get__ for k in ("__name__", "__mro__", "__dict__"))
+def module_of(t):
+    m = vars_of(t).get("__module__")
+    return m if isinstance(m, str) else "builtins"
+
+
+def class_attrs(c):
+    """The class variables worth drawing: not methods, and not Python's own bookkeeping."""
+    if module_of(c) != "__main__" or issubclass(c, enum.Enum) or issubclass(c, tuple) and "_fields" in vars_of(c): return {}
+    return {k: v for k, v in vars_of(c).items() if not (k.startswith("__") and k.endswith("__")) and not issubclass(type(v), CALLABLE)
+            and name_of(type(v)) not in ("member_descriptor", "getset_descriptor", "_abc_data", "cached_property", "function")}
+
+
+def slot_names(t):
+    """[(shown name, real name)] of the __slots__ that type t and its bases declare."""
+    r = []
+    for c in reversed(mro_of(t)):
+        slots = vars_of(c).get("__slots__", ())
+        for s in (slots,) if isinstance(slots, str) else slots:
+            if s not in ("__dict__", "__weakref__"):
+                r.append((s, f"_{name_of(c).lstrip('_')}{s}" if s.startswith("__") and not s.endswith("__") else s))
+    return r
+
+
+def attrs(o, slots):
+    """An instance's slots and __dict__, read without running the program's own code."""
+    try: d = object.__getattribute__(o, "__dict__")
+    except AttributeError: d = {}
+    if not slots: return d
+    r = {}
+    for shown, real in slots:
+        try: r[shown] = object.__getattribute__(o, real)
+        except AttributeError: pass
+    return {**r, **d}
+
+
+def inline(o):
+    """[type, text] for values drawn in place, or None for objects drawn on the heap."""
+    t = type(o)
+    if t in PRIM:
+        if t is int and o.bit_length() > 14000: return ["int", f"an integer of {o.bit_length():,} bits"]
+        return [name_of(t), clip(repr(o))]
+    if issubclass(t, CALLABLE):
+        n = getattr(o, "__name__", None) or getattr(getattr(o, "__func__", None), "__name__", None) or name_of(t)
+        c = getattr(o, "__code__", None)
+        if not c: return ["function", f"{n}()"]
+        a = list(c.co_varnames[:c.co_argcount + c.co_kwonlyargcount]); k = c.co_argcount + c.co_kwonlyargcount
+        if c.co_flags & 4: a.append("*" + c.co_varnames[k]); k += 1
+        if c.co_flags & 8: a.append("**" + c.co_varnames[k])
+        return ["function", f"{n}({', '.join(a)})"]
+    if issubclass(t, T.ModuleType): return ["module", str(vars(o).get("__name__"))]
+    if issubclass(t, enum.Enum): return [name_of(t), f"{name_of(t)}.{o._name_}" if o._name_ else safe_repr(o)]
+    if issubclass(t, type): return None if class_attrs(o) else ["class", name_of(o)]
+    if issubclass(t, BaseException) and module_of(t) != "__main__": return [name_of(t), safe_repr(o)]
+    if issubclass(t, (dict, *SEQ)) or module_of(t) == "__main__": return None
+    r = safe_repr(o)
+    return [name_of(t), r] if len(r) <= 80 and "\n" not in r else None
+
+
+class Recorder:
+    def __init__(self, max_steps, limit, send):
+        self.steps, self.frames, self.heaps, self.nodes, self.chunks = [], Table(), Table(), Table(), Table()
+        self.cache, self.live, self.flat, self.flat_ids, self.shapes, self.out, self.last_error, self.loop = {}, {}, [], [], {}, io.BytesIO(), None, None
+        self.max_steps, self.limit, self.deadline, self.send, self.sent = max_steps, limit, real_time() + limit, send, False
+        self.depth = 0
+        self.end = {"k": "exit", "m": "Program finished."}
+
+    def value(self, o, found):
+        v = inline(o)
+        if v is None: found.append(o); return id(o)
+        return v
+
+    def variable(self, name, o, found, top):
+        """[name, value]. Names that only came from an import are marked, so the page can list them on one line."""
+        t = type(o)
+        if top and issubclass(t, T.ModuleType):
+            own = str(vars(o).get("__name__"))
+            return [name, ["import", name if own in (name, "") or own.endswith("." + name) else f"{own} as {name}"]]
+        if top and issubclass(t, type) and name_of(o) == name and module_of(o) != "__main__": return [name, ["import", name]]
+        if top and issubclass(t, CALLABLE) and getattr(o, "__name__", None) == name and getattr(o, "__module__", None) != "__main__": return [name, ["import", name]]
+        return [name, self.value(o, found)]
+
+    def chunked(self, items): return [self.chunks.add(items[i:i + CHUNK]) for i in range(0, len(items), CHUNK)]
+
+    def shape(self, t):
+        """How to record objects of type t: (kind, base type to iterate with or slot names)."""
+        for base, k in SEQ.items():
+            if issubclass(t, base): return ("fields" if k == "tuple" and any("_fields" in vars_of(c) for c in mro_of(t)) else k), base
+        if issubclass(t, dict): return "dict", dict
+        if issubclass(t, type): return "type", None
+        if module_of(t) == "__main__": return "error" if issubclass(t, BaseException) else "obj", slot_names(t)
+        return "repr", None
+
+    def node(self, o):
+        """Records object o. Returns (node index, the objects it refers to). Unchanged objects come from the cache."""
+        t = type(o); old = self.cache.get(id(o)); shape = self.shapes.get(t)
+        if shape is None: shape = self.shapes[t] = self.shape(t)
+        kind, base = shape
+        if kind == "repr": return self.nodes.add({"k": "repr", "t": name_of(t), "v": safe_repr(o)}), []
+        if kind in KINDS:
+            now = o if base in (list, tuple) and t is base else list(base.__iter__(o))
+            if old and old[4] is t and same(old[0], now): return old[2], old[3]
+            now = list(now)
+            n, items, was, cs = len(now), now[:CAP], old[0] if old and old[4] is t else (), []
+            for k, i in enumerate(range(0, n if n < CAP else CAP, CHUNK)):      # encode only the chunks whose items changed
+                part = items[i:i + CHUNK]
+                if was and k < len(old[5]) and same(was[i:i + CHUNK], part): cs.append(old[5][k])
+                else: cs.append(self.chunks.add([self.value(x, []) for x in part]))
+            found = [] if set(map(type, items)) <= PRIM else [x for x in items if type(x) not in PRIM and inline(x) is None]
+            r = self.nodes.add({"k": "seq", "b": kind, "t": name_of(t), "n": n, "c": cs}), found
+            self.cache[id(o)] = now, None, *r, t, cs
+            return r
+        if kind == "obj": pairs = attrs(o, base)
+        elif kind == "dict": pairs = o
+        elif kind == "fields": pairs = dict(zip(next(vars_of(c)["_fields"] for c in mro_of(t) if "_fields" in vars_of(c)), tuple.__iter__(o)))
+        elif kind == "type": pairs = class_attrs(o)
+        else: pairs = {"args": o.args, **attrs(o, base)}
+        if old and old[4] is t and same(old[0], dict.keys(pairs)) and same(old[1], dict.values(pairs)): return old[2], old[3]
+        keys, vals, found = list(dict.keys(pairs)), list(dict.values(pairs)), []
+        rows = [[self.value(k, found), self.value(v, found)] for k, v in zip(keys[:CAP], vals[:CAP])]
+        name = "class " + name_of(o) if kind == "type" else name_of(t)
+        r = self.nodes.add({"k": "dict" if kind == "dict" else "obj", "t": name, "n": len(keys), "c": self.chunked(rows)}), found
+        self.cache[id(o)] = keys, vals, *r, t, None
+        return r
+
+    def heap(self, todo):
+        """Records everything reachable from the objects in todo. Returns table indexes of [id, node, id, node, ...] lists."""
+        now, node = {}, self.node
+        for o in todo:                                     # todo grows while looping: breadth-first
+            k = id(o)
+            if k in now: continue
+            if len(now) >= OBJ_CAP: break
+            now[k], found = node(o)
+            if found: todo.extend(found)
+        live, cache = self.live, self.cache
+        if len(live) != len(now) or not live.keys() <= now.keys():
+            for k in [k for k in live if k not in now]: del live[k]; cache.pop(k, None)
+        for k in now: live[k] = None                       # keeps first-seen order, so the lists below stay alike from step to step
+        flat = [x for k in live for x in (k, now[k])]
+        ids = [self.flat_ids[j] if flat[i:i + 2 * CHUNK] == self.flat[i:i + 2 * CHUNK] else self.heaps.add(flat[i:i + 2 * CHUNK]) for j, i in enumerate(range(0, len(flat), 2 * CHUNK))]
+        self.flat, self.flat_ids = flat, ids
+        return ids
+
+    def snap(self, frame, event, arg=None, note=""):
+        stack, f = [], frame
+        while f:
+            if f.f_code.co_filename == CODE: stack.append(f)
+            f = f.f_back
+        stack.reverse()
+        todo, fs, n = [], [], len(stack)
+        for i, f in enumerate(stack):
+            if n > 40 and 5 <= i < n - 25:
+                if i == 5: fs.append(self.frames.add({"gap": n - 30}))
+                continue
+            top = f.f_code.co_name == "<module>"
+            vs = [self.variable(k, v, todo, top) for k, v in list(f.f_locals.items())
+                  if not (k.startswith("__") and k.endswith("__")) and not k.startswith(".")]
+            if event in ("return", "yield") and f is frame and not top: vs.append([f"{event} value", self.value(arg, todo), 1])
+            fs.append(self.frames.add({"n": "" if top else f.f_code.co_name, "l": f.f_lineno, "v": vs}))
+        self.steps.append(dumps({"l": frame.f_lineno, "f": fs, "h": self.heap(todo), "o": self.out.tell(), "e": event, "m": note}, separators=(",", ":")))
+
+    # ----- events. sys.monitoring calls these from the program's own code only, so library code runs at full speed. -----
+
+    def watch(self, code):
+        mon.use_tool_id(TOOL, "stepframe")
+        for event, call in ((E.PY_START, self.on_start), (E.PY_RESUME, self.on_resume), (E.PY_RETURN, self.on_return), (E.PY_YIELD, self.on_yield),
+                            (E.LINE, self.on_line), (E.JUMP, self.on_jump), (E.RAISE, self.on_raise)): mon.register_callback(TOOL, event, call)
+        def every(c):
+            if c.co_name == "__annotate__": return         # evaluated by Python itself, for example by @dataclass
+            mon.set_local_events(TOOL, c, E.PY_START | E.PY_RESUME | E.PY_RETURN | E.PY_YIELD | E.LINE | E.JUMP)
+            for k in c.co_consts:
+                if type(k) is T.CodeType: every(k)
+        every(code)
+        mon.set_events(TOOL, E.RAISE)
+
+    def unwatch(self):
+        if mon.get_tool(TOOL): mon.set_events(TOOL, 0); mon.free_tool_id(TOOL)
+
+    def on_start(self, code, offset):
+        if code.co_name != "<module>": self.record(sys._getframe(1), "call")
+    def on_resume(self, code, offset):
+        if not code.co_flags & ASYNC: self.record(sys._getframe(1), "call")
+    def on_return(self, code, offset, value): self.record(sys._getframe(1), "return", value)
+    def on_yield(self, code, offset, value):
+        if not code.co_flags & ASYNC: self.record(sys._getframe(1), "yield", value)
+    def on_line(self, code, line): self.record(sys._getframe(1), "line")
+    def on_jump(self, code, offset, target):
+        """A loop that fits on one line jumps back without starting a new line. Count each round as a step."""
+        if target <= offset:
+            frame = sys._getframe(1)
+            if self.loop == (frame, target): self.record(frame, "line")
+            self.loop = (frame, target)
+    def on_raise(self, code, offset, error):
+        if code.co_filename != CODE or issubclass(type(error), (Stop, *QUIET)) or error is self.last_error: return
+        self.last_error = error
+        self.record(sys._getframe(1), "exception", note="".join(traceback.format_exception_only(type(error), error)).strip())
+
+    def record(self, frame, event, arg=None, note=""):
+        if self.sent: raise Stop                           # the program caught Stop and kept going
+        self.loop = None
+        limit = self.depth if sys.getrecursionlimit() == self.depth + ROOM else sys.getrecursionlimit()
+        try:
+            sys.setrecursionlimit(limit + ROOM)            # recording must not use up the program's own recursion limit
+            self.depth = limit
+            self.snap(frame, event, arg, note)
+        except Exception as e:                             # our fault, not the program's: say so and stop
+            self.stop(f"Stepframe could not record this step ({type(e).__name__}: {e}). This is a bug in Stepframe, not in your program.", "error")
+        if len(self.steps) >= self.max_steps: self.stop(f"Stopped at the {self.max_steps:,} step limit. Raise it next to the Run button.")
+        elif real_time() > self.deadline: self.stop(f"Stopped after {self.limit} seconds.")
+        elif self.out.tell() > 8 << 20: self.stop("Stopped: the program printed more than 8 MB.")
+        try: sys.setrecursionlimit(limit)
+        except RecursionError: raise RecursionError("maximum recursion depth exceeded") from None      # the program is at its limit
+
+    def stop(self, why, kind="limit"):
+        self.end = {"k": kind, "m": why}
+        self.finish()                                      # send first: the program might catch Stop
+        raise Stop
+
+    def finish(self):
+        if self.sent: return
+        self.sent = True
+        tables = {"steps": "[" + ",".join(self.steps) + "]", "frames": self.frames.text(), "heaps": self.heaps.text(), "nodes": self.nodes.text(), "chunks": self.chunks.text(),
+                  "end": dumps(self.end), "out": dumps(base64.b64encode(self.out.getvalue()[:1 << 20]).decode())}
+        self.send('{"lang":"python",' + ",".join(f'"{k}":{v}' for k, v in tables.items()) + "}")
+
+
+# ---------- the world the program runs in ----------
+
+class Clock:
+    """sleep() returns at once and moves this clock forward, so programs that wait do not stall the recording."""
+    ahead = 0.0
+    def sleep(self, secs):
+        if not isinstance(secs, (int, float)): raise TypeError(f"'{type(secs).__name__}' object cannot be interpreted as an integer")
+        if secs < 0: raise ValueError("sleep length must be non-negative")
+        self.ahead += secs
+
+
+class Loop(asyncio.base_events.BaseEventLoop):
+    """An event loop with no network. Waiting moves its own clock forward instead of blocking."""
+    def __init__(self):
+        super().__init__()
+        self.now, self._selector = 0.0, self
+    def time(self): return self.now
+    def select(self, timeout=None):
+        if timeout is None: raise RuntimeError("Every task is waiting, and nothing is left that could wake one up.")
+        self.now += timeout
+        return []
+    def _process_events(self, events): pass
+    def _write_to_self(self): pass
+
+
+HINTS = [
+    (ModuleNotFoundError, lambda e: None if (e.name or "") in ("", "main") else "Stepframe has Python's standard library, except for parts that need a window, a network or other processes. Packages such as numpy cannot be imported."),
+    (EOFError, lambda e: "The program asked for more input than the Input box holds."),
+    (RuntimeError, lambda e: "Threads cannot start in the browser version of Python." if "start new thread" in str(e) else None),
+]
+runs = 0
+
+
+def run(src, stdin, max_steps, limit, send):
+    global runs
+    runs += 1
+    try: code = compile(src, CODE, "exec", dont_inherit=True)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
+        return send(dumps({"compile": "".join(traceback.format_exception_only(type(e), e)).strip(), "line": getattr(e, "lineno", None)}))
+    rec, clock = Recorder(max_steps, limit, send), Clock()
+    old = sys.stdin, sys.stdout, sys.stderr, sys.modules["__main__"], sys.argv, sys.getrecursionlimit(), list(sys.path), os.getcwd(), dict(vars(builtins))
+    old_time, old_loops = (time.sleep, time.time, time.monotonic, time.perf_counter), (asyncio.new_event_loop, asyncio.events.new_event_loop, asyncio.run)
+    running = asyncio.events._get_running_loop()
+    main = T.ModuleType("__main__"); main.__dict__["__file__"] = CODE
+    home = f"/tmp/run{runs}"
+    try:
+        os.makedirs(home, exist_ok=True); os.chdir(home); sys.path.insert(0, home)
+        sys.stdin = io.StringIO(stdin)
+        sys.stdout = sys.stderr = out = io.TextIOWrapper(rec.out, encoding="utf-8", errors="replace", write_through=True)
+        sys.modules["__main__"] = main; sys.argv = [CODE]
+        time.sleep = clock.sleep
+        time.time, time.monotonic, time.perf_counter = (lambda f: lambda: f() + clock.ahead)(old_time[1]), (lambda f: lambda: f() + clock.ahead)(old_time[2]), (lambda f: lambda: f() + clock.ahead)(old_time[3])
+        asyncio.new_event_loop = asyncio.events.new_event_loop = Loop
+        asyncio.run = asyncio.runners.run
+        asyncio.events._set_running_loop(None)
+        rec.watch(code)
+        try: exec(code, main.__dict__)
+        finally: rec.unwatch()
+    except Stop: pass
+    except SystemExit as e:
+        if e.code is None or isinstance(e.code, int): rec.end["m"] = f"Program finished with exit code {e.code or 0}."
+        else: rec.end["m"] = f"Program stopped: {e.code}"
+    except BaseException as e:
+        lines = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == CODE]
+        rec.end = {"k": "crash", "m": "".join(traceback.format_exception_only(type(e), e)).strip(), "l": lines[-1].lineno if lines else None}
+        rec.end["hint"] = next((h(e) for c, h in HINTS if isinstance(e, c)), None)
+    finally:
+        time.sleep, time.time, time.monotonic, time.perf_counter = old_time
+        asyncio.new_event_loop, asyncio.events.new_event_loop, asyncio.run = old_loops
+        asyncio.events._set_running_loop(running)
+        sys.stdin, sys.stdout, sys.stderr, sys.modules["__main__"], sys.argv = old[:5]
+        sys.setrecursionlimit(old[5]); sys.path[:] = old[6]; os.chdir(old[7])
+        for k in [k for k in vars(builtins) if k not in old[8]]: delattr(builtins, k)
+        vars(builtins).update(old[8])
+        shutil.rmtree(home, ignore_errors=True)
+    if rec.steps and not rec.sent:                         # the last step shows how the program ended
+        s = json.loads(rec.steps[-1])
+        if rec.end["k"] == "crash":
+            at = next((x for x in map(json.loads, reversed(rec.steps)) if x["e"] == "exception"), s)
+            rec.steps.append(dumps(dict(at, e="crash", o=rec.out.tell(), l=rec.end["l"] or at["l"], m="")))
+        elif s["e"] == "return" and s["o"] == rec.out.tell() and len(s["f"]) == 1: rec.steps[-1] = dumps(dict(s, e="exit"))
+        else: rec.steps.append(dumps(dict(s, e="exit", o=rec.out.tell(), m="")))
+    rec.finish()
+
+
+# ---------- library modules that load only when a program imports them ----------
+
+class Lazy:
+    """Finds modules listed in extra-names.json by downloading the second part of the standard library once."""
+    def __init__(self, names, load): self.names, self.load = set(names), load
+    def find_spec(self, name, path=None, target=None):
+        if name not in self.names and name.partition(".")[0] not in self.names: return None
+        sys.meta_path.remove(self)
+        zipped = self.load()                               # returns the path of the new library archive
+        sys.path.append(zipped)
+        import encodings, importlib
+        encodings.__path__.append(zipped + "/encodings")
+        importlib.invalidate_caches()
+        return importlib._bootstrap._find_spec(name, path, target)
+
+
+def install(names, load): sys.meta_path.append(Lazy(json.loads(names), load))
