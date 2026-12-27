@@ -33,7 +33,7 @@ const store = {
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "1.0.0",
+const VERSION = "1.5.0",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -2545,6 +2545,7 @@ addEventListener("keydown", (e) => {
     e.altKey ||
     (/^(TEXTAREA|INPUT|SELECT)$/.test(e.target.tagName) && e.target.id !== "sl") ||
     e.target.id === "split" ||
+    e.target.id === "tall" ||
     e.target.classList?.contains("bd")
   )
     return;
@@ -2706,6 +2707,36 @@ split.onkeydown = (e) => {
     e.preventDefault();
     setSplit(($("#left").offsetWidth / (innerWidth - 24)) * 100 + d);
   }
+};
+split.ondblclick = () => {
+  $("#left").style.width = "";
+  store.set("split", "");
+};
+/* the divider between code and output: the size is a height in pixels, and the code always keeps some room */
+const tall = $("#tall"),
+  io = $(".io"),
+  setTall = (h) => {
+    h = Math.round(clamp(h, 72, Math.max(72, io.offsetHeight + ed.offsetHeight - 130)));
+    io.style.setProperty("--out", h + "px");
+    store.set("out", h);
+  };
+if (+store.get("out", 0)) io.style.setProperty("--out", clamp(+store.get("out"), 72, 4000) + "px");
+tall.onpointerdown = (e) => {
+  const from = io.offsetHeight + e.clientY;
+  tall.setPointerCapture(e.pointerId);
+  tall.onpointermove = (m) => setTall(from - m.clientY);
+};
+tall.onpointerup = tall.onpointercancel = () => (tall.onpointermove = null);
+tall.onkeydown = (e) => {
+  const d = { ArrowUp: 18, ArrowDown: -18 }[e.key];
+  if (d) {
+    e.preventDefault();
+    setTall(io.offsetHeight + d);
+  }
+};
+tall.ondblclick = () => {
+  io.style.removeProperty("--out");
+  store.set("out", "");
 };
 addEventListener("error", (e) => {
   if (e.message && !/ResizeObserver/.test(e.message))

@@ -59,6 +59,12 @@ with sync_playwright() as p:
         first = page.inner_text("#pos"); page.click(".further button"); idle(page)
         check(f"{lang}: a long run goes on when asked", first == "Step 5,000 of 5,000+" and page.evaluate("at") == 4999 and page.evaluate("T.end.k") == "exit", f"{first}, then {page.inner_text('#pos')}")
 
+    size = lambda: page.evaluate("document.querySelector('.io').offsetHeight")
+    before, box = size(), page.locator("#tall").bounding_box()
+    page.mouse.move(box["x"] + 200, box["y"] + 10); page.mouse.down(); page.mouse.move(box["x"] + 200, box["y"] - 90); page.mouse.up(); dragged = size()
+    page.dblclick("#tall")
+    check("the output can be resized and reset", dragged == before + 100 and size() == before, f"{before}, {dragged}, {size()}")
+
     page.click("[data-l=c]"); page.select_option("#examples", "1"); idle(page)
     page.select_option("#speed", "30"); page.click("#play"); page.wait_for_function("() => at === T.steps.length - 1", timeout=20000); page.wait_for_timeout(100)
     check("Play runs to the end and stops", page.inner_text("#play") == "Play")

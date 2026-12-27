@@ -274,6 +274,18 @@ main {
   border-radius: 4px;
   background: linear-gradient(var(--dim), var(--dim)) center/3px 36px no-repeat;
 }
+#tall {
+  height: 20px;
+  min-height: 0;
+  margin: -6px 0 -8px;
+  flex: none;
+  cursor: row-resize;
+  touch-action: none;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: linear-gradient(var(--dim), var(--dim)) center/36px 3px no-repeat;
+}
 #right {
   flex: 1;
   min-width: 0;
@@ -664,8 +676,8 @@ main {
 .io {
   display: flex;
   flex-direction: column;
-  height: 22%;
-  min-height: 92px;
+  height: var(--out, 126px);
+  min-height: 72px;
 }
 .io h2 {
   color: var(--dim);
@@ -1252,7 +1264,8 @@ kbd {
   #right {
     display: contents;
   }
-  #split {
+  #split,
+  #tall {
     display: none;
   }
   #ed {
@@ -1464,9 +1477,10 @@ kbd {
     <span id="edhelp" class="sr">Tab indents. Press Escape, then Tab, to leave the editor. F9 sets a breakpoint on the current line.</span>
     <div class="key"><span><b style="background:var(--ran)"></b>Just ran</span><span><b style="background:var(--next)"></b>Runs next</span><span><b style="background:var(--chg)"></b>Changed</span><span><b style="background:var(--ptr);border-radius:50%"></b>Points to</span>
       <div class="pick"><button id="pick" title="Arrow style" aria-expanded="false" aria-controls="styles">Arrow style</button><div id="styles" role="group" aria-label="Arrow style" hidden></div></div></div>
+    <button id="tall" title="Drag to resize. Double-click to reset." aria-label="Resize the output. Use the up and down arrow keys."></button>
     <div class="io"><h2 id="outh">Output</h2><pre id="out" tabindex="0" role="region" aria-labelledby="outh"></pre></div>
   </section>
-  <button id="split" aria-label="Resize the code panel. Use the left and right arrow keys."></button>
+  <button id="split" title="Drag to resize. Double-click to reset." aria-label="Resize the code panel. Use the left and right arrow keys."></button>
   <section id="right" aria-label="Memory">
     <div id="bar">
       <button data-go="first">First</button><button data-go="prev" title="Left arrow">Back</button><button data-go="next" id="go-next" title="Right arrow">Next</button><button data-go="last">Last</button>
@@ -1508,7 +1522,7 @@ kbd {
   <h3>Credits</h3>
   <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0) and <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
 </dialog>
-<script src="examples.js?v=7b1ee97a8c"></script>
-<script src="app.js?v=7b1ee97a8c"></script>
+<script src="examples.js?v=3e21100a6a"></script>
+<script src="app.js?v=3e21100a6a"></script>
 </body>
 </html>
