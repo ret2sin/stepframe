@@ -151,8 +151,11 @@ function lex(src) {
       m = NUM.exec(src.slice(i, i + 256));
       t.k = "num";
       t.s = m[0];
-      const bad = /^\w+/.exec(src.slice(i + m[0].length, i + m[0].length + 20));
-      if (bad) throw new CErr(`invalid suffix "${bad[0]}" on integer constant`, t);
+      const bad = /^(?:[eEpP][-+]|[\w.])+/.exec(src.slice(i + m[0].length, i + m[0].length + 60));
+      if (bad) {
+        t.bad = bad[0]; // only an error if it is still there after macros are done
+        t.s += bad[0];
+      }
     } else if (c === '"' || c === "'") {
       let j = i + 1,
         from = i,
@@ -190,29 +193,33 @@ function lex(src) {
 }
 const HEADERS = {
   "stdio.h":
-    "printf fprintf sprintf snprintf vprintf vfprintf vsprintf vsnprintf scanf fscanf sscanf fopen fclose fseek ftell rewind remove puts putchar putc fputc fputs getchar getc fgetc fgets gets getline ungetc fileno fflush perror fwrite fread feof ferror setbuf setvbuf",
+    "printf fprintf sprintf snprintf vprintf vfprintf vsprintf vsnprintf scanf fscanf sscanf fopen fclose fseek ftell rewind remove puts putchar putc fputc fputs getchar getc fgetc fgets gets getline ungetc fileno fflush perror fwrite fread feof ferror setbuf setvbuf rename tmpfile tmpnam freopen vfscanf vscanf vsscanf fgetpos fsetpos clearerr getdelim fdopen dprintf asprintf vasprintf",
   "stdlib.h":
-    "malloc calloc realloc free exit abort atoi atol atoll atof strtol strtoll strtoul strtoull strtod rand srand random srandom qsort bsearch abs labs llabs aligned_alloc getenv system atexit div ldiv lldiv",
+    "malloc calloc realloc free exit abort atoi atol atoll atof strtol strtoll strtoul strtoull strtod rand srand random srandom qsort bsearch abs labs llabs aligned_alloc getenv system atexit div ldiv lldiv strtof strtold at_quick_exit _Exit quick_exit setenv unsetenv putenv rand_r mkstemp posix_memalign reallocarray qsort_r drand48 srand48 lrand48 mrand48",
   "string.h":
-    "strlen strnlen strcpy strncpy strcat strncat strcmp strncmp strcasecmp strncasecmp strchr strrchr strstr strtok strtok_r strdup strndup memcpy memmove memset memcmp memchr strspn strcspn strpbrk strerror stpcpy",
+    "strlen strnlen strcpy strncpy strcat strncat strcmp strncmp strcasecmp strncasecmp strchr strrchr strstr strtok strtok_r strdup strndup memcpy memmove memset memcmp memchr strspn strcspn strpbrk strerror stpcpy strcoll strxfrm strsep stpncpy strcasestr memmem strsignal strchrnul memrchr strlcpy strlcat mempcpy",
   "strings.h": "strcasecmp strncasecmp bzero",
   "ctype.h":
-    "isalpha isdigit isalnum isspace isupper islower ispunct isprint isgraph iscntrl isxdigit isblank toupper tolower",
+    "isalpha isdigit isalnum isspace isupper islower ispunct isprint isgraph iscntrl isxdigit isblank toupper tolower isascii toascii",
   "math.h":
-    "sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 pow sqrt cbrt hypot floor ceil copysign round trunc fabs fmod fmin fmax rint nearbyint lround isnan isinf isfinite signbit",
+    "sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 pow sqrt cbrt hypot floor ceil copysign round trunc fabs fmod fmin fmax rint nearbyint lround isnan isinf isfinite signbit acosh asinh atanh expm1 frexp ilogb ldexp log1p logb modf scalbn scalbln erf erfc lgamma tgamma lrint llrint llround remainder remquo nan nextafter nexttoward fdim fma",
   "time.h":
-    "time clock difftime localtime gmtime localtime_r gmtime_r mktime strftime asctime ctime clock_gettime nanosleep",
+    "time clock difftime localtime gmtime localtime_r gmtime_r mktime strftime asctime ctime clock_gettime nanosleep timespec_get strptime tzset",
   "sys/time.h": "gettimeofday",
   "signal.h": "signal raise kill sigaction sigemptyset sigfillset sigaddset sigdelset sigprocmask",
   "fcntl.h": "open creat",
-  "sys/stat.h": "",
+  "sys/stat.h": "stat lstat fstat mkdir chmod umask",
+  "dirent.h": "opendir readdir rewinddir closedir",
+  "locale.h": "setlocale localeconv",
+  "libgen.h": "basename dirname",
+  "stdatomic.h": "",
   "sys/mman.h": "mmap munmap mprotect",
   "getopt.h": "",
   "unistd.h":
-    "close lseek unlink access dup dup2 isatty pause getopt getpagesize read write sleep usleep alarm getpid getppid getuid geteuid getgid getegid setuid seteuid setgid setegid setreuid setregid setresuid setresgid execve execv execvp execl execlp execle",
+    "close lseek unlink access dup dup2 isatty pause getopt getpagesize read write sleep usleep alarm getpid getppid getuid geteuid getgid getegid setuid seteuid setgid setegid setreuid setregid setresuid setresgid execve execv execvp execl execlp execle getcwd chdir rmdir sysconf ftruncate fsync gethostname ttyname pipe sbrk brk",
   "assert.h": "",
   "stdint.h": "",
-  "inttypes.h": "",
+  "inttypes.h": "imaxabs strtoimax strtoumax",
   "stdbool.h": "",
   "stddef.h": "",
   "limits.h": "",
@@ -225,11 +232,11 @@ const HEADERS = {
   "stdnoreturn.h": "",
   "alloca.h": "alloca",
   "setjmp.h": "setjmp longjmp sigsetjmp siglongjmp _setjmp",
-  "malloc.h": "",
+  "malloc.h": "memalign valloc malloc_usable_size",
 };
 const HDR_OF = {};
 for (const h in HEADERS) for (const f of HEADERS[h].split(" ")) if (f && !HDR_OF[f]) HDR_OF[f] = h;
-for (const f of HEADERS["math.h"].split(" ")) HDR_OF[f + "f"] ??= "math.h";
+for (const f of HEADERS["math.h"].split(" ")) for (const x of ["f", "l"]) HDR_OF[f + x] ??= "math.h";
 /* The constants and types that each header gives with gcc on Linux. gcc names the first one here that has the name. */
 const NAMES = {
   "stddef.h": "NULL offsetof size_t ptrdiff_t wchar_t max_align_t",
@@ -438,17 +445,34 @@ Object.assign(PRE_OF, {
   "fcntl.h":
     "#define O_RDONLY 0\n#define O_WRONLY 1\n#define O_RDWR 2\n#define O_CREAT 64\n#define O_EXCL 128\n#define O_TRUNC 512\n#define O_APPEND 1024\n#define O_NONBLOCK 2048\n#define O_CLOEXEC 524288\n",
   "sys/stat.h":
-    "#define S_IRWXU 448\n#define S_IRUSR 256\n#define S_IWUSR 128\n#define S_IXUSR 64\n#define S_IRGRP 32\n#define S_IWGRP 16\n#define S_IXGRP 8\n#define S_IROTH 4\n#define S_IWOTH 2\n#define S_IXOTH 1\n",
+    "#define S_IRWXU 448\n#define S_IRUSR 256\n#define S_IWUSR 128\n#define S_IXUSR 64\n#define S_IRGRP 32\n#define S_IWGRP 16\n#define S_IXGRP 8\n#define S_IROTH 4\n#define S_IWOTH 2\n#define S_IXOTH 1\n#define S_IFMT 61440\n#define S_IFDIR 16384\n#define S_IFREG 32768\n#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)\n#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)\n#define st_atime st_atim.tv_sec\n#define st_mtime st_mtim.tv_sec\n#define st_ctime st_ctim.tv_sec\n",
   "sys/mman.h":
     "#define PROT_NONE 0\n#define PROT_READ 1\n#define PROT_WRITE 2\n#define PROT_EXEC 4\n#define MAP_SHARED 1\n#define MAP_PRIVATE 2\n#define MAP_FIXED 16\n#define MAP_ANONYMOUS 32\n#define MAP_ANON 32\n#define MAP_FAILED ((void*)-1)\n",
-  "unistd.h": "#define F_OK 0\n#define X_OK 1\n#define W_OK 2\n#define R_OK 4\n",
+  "unistd.h":
+    "#define F_OK 0\n#define X_OK 1\n#define W_OK 2\n#define R_OK 4\n#define _SC_CLK_TCK 2\n#define _SC_OPEN_MAX 4\n#define _SC_PAGESIZE 30\n#define _SC_PAGE_SIZE 30\n#define _SC_NPROCESSORS_CONF 83\n#define _SC_NPROCESSORS_ONLN 84\n",
   "time.h":
     "#define CLOCK_REALTIME 0\n#define CLOCK_MONOTONIC 1\n#define CLOCK_PROCESS_CPUTIME_ID 2\n#define TIME_UTC 1\n",
 });
 PRE_OF["fcntl.h"] += PRE_OF["sys/stat.h"];
+/* With one thread every operation is atomic, so these are ordinary ones. */
+const ATOMIC = ["add +", "sub -", "or |", "xor ^", "and &"]
+  .map((x) => x.split(" "))
+  .map(
+    ([n, o]) =>
+      `#define atomic_fetch_${n}(p, v) ({ __typeof__(p) __p = (p); __typeof__(*__p) __o = *__p; *__p = __o ${o} (v); __o; })\n#define atomic_fetch_${n}_explicit(p, v, m) atomic_fetch_${n}(p, v)\n`,
+  )
+  .join("");
 Object.assign(PRE_OF, {
+  "inttypes.h":
+    '#define PRIi8 "i"\n#define PRIo8 "o"\n#define PRIX8 "X"\n#define PRIi16 "i"\n#define PRIo16 "o"\n#define PRIX16 "X"\n#define PRIo32 "o"\n#define PRIo64 "lo"\n#define PRIdMAX "ld"\n#define PRIiMAX "li"\n#define PRIoMAX "lo"\n#define PRIuMAX "lu"\n#define PRIxMAX "lx"\n#define PRIXMAX "lX"\n#define PRIdPTR "ld"\n#define PRIiPTR "li"\n#define PRIoPTR "lo"\n#define PRIXPTR "lX"\n#define PRIdLEAST8 "d"\n#define PRIiLEAST8 "i"\n#define PRIoLEAST8 "o"\n#define PRIuLEAST8 "u"\n#define PRIxLEAST8 "x"\n#define PRIXLEAST8 "X"\n#define PRIdLEAST16 "d"\n#define PRIiLEAST16 "i"\n#define PRIoLEAST16 "o"\n#define PRIuLEAST16 "u"\n#define PRIxLEAST16 "x"\n#define PRIXLEAST16 "X"\n#define PRIdLEAST32 "d"\n#define PRIiLEAST32 "i"\n#define PRIoLEAST32 "o"\n#define PRIuLEAST32 "u"\n#define PRIxLEAST32 "x"\n#define PRIXLEAST32 "X"\n#define PRIdLEAST64 "ld"\n#define PRIiLEAST64 "li"\n#define PRIoLEAST64 "lo"\n#define PRIuLEAST64 "lu"\n#define PRIxLEAST64 "lx"\n#define PRIXLEAST64 "lX"\n#define PRIdFAST8 "d"\n#define PRIiFAST8 "i"\n#define PRIoFAST8 "o"\n#define PRIuFAST8 "u"\n#define PRIxFAST8 "x"\n#define PRIXFAST8 "X"\n#define PRIdFAST16 "ld"\n#define PRIiFAST16 "li"\n#define PRIoFAST16 "lo"\n#define PRIuFAST16 "lu"\n#define PRIxFAST16 "lx"\n#define PRIXFAST16 "lX"\n#define PRIdFAST32 "ld"\n#define PRIiFAST32 "li"\n#define PRIoFAST32 "lo"\n#define PRIuFAST32 "lu"\n#define PRIxFAST32 "lx"\n#define PRIXFAST32 "lX"\n#define PRIdFAST64 "ld"\n#define PRIiFAST64 "li"\n#define PRIoFAST64 "lo"\n#define PRIuFAST64 "lu"\n#define PRIxFAST64 "lx"\n#define PRIXFAST64 "lX"\n#define SCNd8 "hhd"\n#define SCNi8 "hhi"\n#define SCNo8 "hho"\n#define SCNu8 "hhu"\n#define SCNx8 "hhx"\n#define SCNd16 "hd"\n#define SCNi16 "hi"\n#define SCNo16 "ho"\n#define SCNu16 "hu"\n#define SCNx16 "hx"\n#define SCNi32 "i"\n#define SCNo32 "o"\n#define SCNu32 "u"\n#define SCNx32 "x"\n#define SCNi64 "li"\n#define SCNo64 "lo"\n#define SCNdMAX "ld"\n#define SCNiMAX "li"\n#define SCNoMAX "lo"\n#define SCNuMAX "lu"\n#define SCNxMAX "lx"\n#define SCNdPTR "ld"\n#define SCNiPTR "li"\n#define SCNoPTR "lo"\n#define SCNuPTR "lu"\n#define SCNxPTR "lx"\n#define SCNdLEAST8 "hhd"\n#define SCNiLEAST8 "hhi"\n#define SCNoLEAST8 "hho"\n#define SCNuLEAST8 "hhu"\n#define SCNxLEAST8 "hhx"\n#define SCNdLEAST16 "hd"\n#define SCNiLEAST16 "hi"\n#define SCNoLEAST16 "ho"\n#define SCNuLEAST16 "hu"\n#define SCNxLEAST16 "hx"\n#define SCNdLEAST32 "d"\n#define SCNiLEAST32 "i"\n#define SCNoLEAST32 "o"\n#define SCNuLEAST32 "u"\n#define SCNxLEAST32 "x"\n#define SCNdLEAST64 "ld"\n#define SCNiLEAST64 "li"\n#define SCNoLEAST64 "lo"\n#define SCNuLEAST64 "lu"\n#define SCNxLEAST64 "lx"\n#define SCNdFAST8 "hhd"\n#define SCNiFAST8 "hhi"\n#define SCNoFAST8 "hho"\n#define SCNuFAST8 "hhu"\n#define SCNxFAST8 "hhx"\n#define SCNdFAST16 "ld"\n#define SCNiFAST16 "li"\n#define SCNoFAST16 "lo"\n#define SCNuFAST16 "lu"\n#define SCNxFAST16 "lx"\n#define SCNdFAST32 "ld"\n#define SCNiFAST32 "li"\n#define SCNoFAST32 "lo"\n#define SCNuFAST32 "lu"\n#define SCNxFAST32 "lx"\n#define SCNdFAST64 "ld"\n#define SCNiFAST64 "li"\n#define SCNoFAST64 "lo"\n#define SCNuFAST64 "lu"\n#define SCNxFAST64 "lx"\n',
+  "stdatomic.h":
+    ATOMIC +
+    "#define ATOMIC_VAR_INIT(v) (v)\n#define ATOMIC_FLAG_INIT {0}\n#define atomic_init(p, v) ((void)(*(p) = (v)))\n#define atomic_store(p, v) ((void)(*(p) = (v)))\n#define atomic_store_explicit(p, v, m) atomic_store(p, v)\n#define atomic_load(p) (*(p))\n#define atomic_load_explicit(p, m) (*(p))\n#define atomic_exchange(p, v) ({ __typeof__(p) __p = (p); __typeof__(*__p) __o = *__p; *__p = (v); __o; })\n#define atomic_exchange_explicit(p, v, m) atomic_exchange(p, v)\n#define atomic_compare_exchange_strong(p, e, v) ({ __typeof__(p) __p = (p); __typeof__(e) __e = (e); _Bool __r = *__p == *__e; if (__r) *__p = (v); else *__e = *__p; __r; })\n#define atomic_compare_exchange_weak(p, e, v) atomic_compare_exchange_strong(p, e, v)\n#define atomic_flag_test_and_set(p) ({ __typeof__(p) __p = (p); _Bool __o = __p->_Value; __p->_Value = 1; __o; })\n#define atomic_flag_clear(p) ((void)((p)->_Value = 0))\n#define atomic_thread_fence(m) ((void)0)\n#define atomic_is_lock_free(p) 1\n",
+  "locale.h":
+    "#define LC_CTYPE 0\n#define LC_NUMERIC 1\n#define LC_TIME 2\n#define LC_COLLATE 3\n#define LC_MONETARY 4\n#define LC_ALL 6\n",
+  "dirent.h": "#define DT_UNKNOWN 0\n#define DT_DIR 4\n#define DT_REG 8\n",
   "errno.h":
-    "#define EPERM 1\n#define ESRCH 3\n#define EINTR 4\n#define EIO 5\n#define E2BIG 7\n#define EBADF 9\n#define EAGAIN 11\n#define EACCES 13\n#define EFAULT 14\n#define EBUSY 16\n#define EEXIST 17\n#define ENOTDIR 20\n#define EISDIR 21\n#define EMFILE 24\n#define ENOSPC 28\n#define EPIPE 32\n#define EDOM 33\n",
+    "#define EPERM 1\n#define ESRCH 3\n#define EINTR 4\n#define EIO 5\n#define E2BIG 7\n#define EBADF 9\n#define EAGAIN 11\n#define EACCES 13\n#define EFAULT 14\n#define EBUSY 16\n#define EEXIST 17\n#define ENOTDIR 20\n#define EISDIR 21\n#define EMFILE 24\n#define ENOSPC 28\n#define ESPIPE 29\n#define ENOTEMPTY 39\n#define EPIPE 32\n#define EDOM 33\n",
   "float.h":
     "#define FLT_RADIX 2\n#define FLT_DIG 6\n#define DBL_DIG 15\n#define FLT_MANT_DIG 24\n#define DBL_MANT_DIG 53\n#define FLT_DECIMAL_DIG 9\n#define DBL_DECIMAL_DIG 17\n#define FLT_MIN_EXP (-125)\n#define FLT_MAX_EXP 128\n#define DBL_MIN_EXP (-1021)\n#define DBL_MAX_EXP 1024\n#define FLT_MIN_10_EXP (-37)\n#define FLT_MAX_10_EXP 38\n#define DBL_MIN_10_EXP (-307)\n#define DBL_MAX_10_EXP 308\n#define FLT_TRUE_MIN 1.40129846432481707092e-45F\n#define DBL_TRUE_MIN 4.94065645841246544177e-324\n",
   "math.h":
@@ -466,6 +490,20 @@ const TIMESPEC = "struct timespec { time_t tv_sec; long tv_nsec; };",
       TIMESPEC,
       "typedef void (*sighandler_t)(int); typedef int sig_atomic_t; typedef struct { unsigned long __val[16]; } sigset_t; typedef struct { int si_signo, si_errno, si_code; void *si_addr; char __pad[104]; } siginfo_t; struct sigaction { union { void (*sa_handler)(int); void (*sa_sigaction)(int, siginfo_t *, void *); }; sigset_t sa_mask; int sa_flags; void (*sa_restorer)(void); };",
     ],
+    "stdio.h": ["typedef struct { long __pos; unsigned long __state; } fpos_t;"],
+    "sys/stat.h": [
+      TIMESPEC,
+      "struct stat { unsigned long st_dev, st_ino, st_nlink; mode_t st_mode; uid_t st_uid; gid_t st_gid; int __pad; unsigned long st_rdev; off_t st_size; long st_blksize, st_blocks; struct timespec st_atim, st_mtim, st_ctim; long __unused[3]; };",
+    ],
+    "dirent.h": [
+      "struct dirent { unsigned long d_ino; long d_off; unsigned short d_reclen; unsigned char d_type; char d_name[256]; }; typedef struct __dirstream DIR;",
+    ],
+    "locale.h": [
+      "struct lconv { char *decimal_point, *thousands_sep, *grouping, *int_curr_symbol, *currency_symbol, *mon_decimal_point, *mon_thousands_sep, *mon_grouping, *positive_sign, *negative_sign; char int_frac_digits, frac_digits, p_cs_precedes, p_sep_by_space, n_cs_precedes, n_sep_by_space, p_sign_posn, n_sign_posn, int_p_cs_precedes, int_p_sep_by_space, int_n_cs_precedes, int_n_sep_by_space, int_p_sign_posn, int_n_sign_posn; };",
+    ],
+    "stdatomic.h": [
+      "typedef enum { memory_order_relaxed, memory_order_consume, memory_order_acquire, memory_order_release, memory_order_acq_rel, memory_order_seq_cst } memory_order; typedef _Bool atomic_bool; typedef char atomic_char; typedef signed char atomic_schar; typedef unsigned char atomic_uchar; typedef short atomic_short; typedef unsigned short atomic_ushort; typedef int atomic_int; typedef unsigned int atomic_uint; typedef long atomic_long; typedef unsigned long atomic_ulong; typedef long long atomic_llong; typedef unsigned long long atomic_ullong; typedef unsigned long atomic_size_t; typedef long atomic_intptr_t; typedef unsigned long atomic_uintptr_t; typedef struct { _Bool _Value; } atomic_flag;",
+    ],
     "stdlib.h": [
       "typedef struct { int quot, rem; } div_t; typedef struct { long quot, rem; } ldiv_t; typedef struct { long long quot, rem; } lldiv_t;",
     ],
@@ -474,7 +512,64 @@ const TIMESPEC = "struct timespec { time_t tv_sec; long tv_nsec; };",
 const HINT = { bool: "stdbool.h", tm: "time.h" };
 for (const h in PRE_OF) for (const m of PRE_OF[h].matchAll(/^#define (\w+)/gm)) HINT[m[1]] ??= h;
 for (const h in DECL_OF) for (const d of DECL_OF[h]) for (const m of d.matchAll(/(\w+_t);/g)) HINT[m[1]] ??= h;
-HINT.sighandler_t = "signal.h";
+Object.assign(HINT, {
+  sighandler_t: "signal.h",
+  stat: "sys/stat.h",
+  dirent: "dirent.h",
+  DIR: "dirent.h",
+  lconv: "locale.h",
+});
+/* How tightly operators bind, for macros that paste text without parentheses. */
+const BINDS = {};
+[
+  "= += -= *= /= %= &= |= ^= <<= >>=",
+  "?",
+  "||",
+  "&&",
+  "|",
+  "^",
+  "&",
+  "== !=",
+  "< > <= >=",
+  "<< >>",
+  "+ -",
+  "* / %",
+].forEach((l, k) => l.split(" ").forEach((o) => (BINDS[o] = k)));
+const UNARY = 20,
+  ends = (t) => t && (t.k !== "p" || t.s === ")" || t.s === "]"), // an operand can end with this token
+  /* how tightly the operator at token k of a list binds */
+  binds = (l, k) => {
+    const t = l[k];
+    if (t?.k !== "p") return -1;
+    return ends(l[k - 1]) ? (BINDS[t.s] ?? -1) : /^[-!~*&]$/.test(t.s) ? UNARY : -1;
+  },
+  /* the operator that is carried out last in a piece of an expression */
+  loosest = (l) => {
+    let d = 0,
+      at = -1,
+      min = UNARY;
+    for (let k = 0; k < l.length; k++) {
+      if (l[k].k !== "p") continue;
+      if (/^[([{]$/.test(l[k].s)) d++;
+      else if (/^[)\]}]$/.test(l[k].s)) d--;
+      else if (l[k].s === ";" || (l[k].s === "," && !d)) return -1;
+      else if (!d && k + 1 < l.length && ends(l[k - 1])) {
+        const b = BINDS[l[k].s];
+        if (b < min) {
+          min = b;
+          at = k;
+        }
+      }
+    }
+    return at;
+  },
+  /* true if the operator of the piece l is torn apart by the operators before and after it */
+  torn = (l, before, after) => {
+    const k = loosest(l);
+    if (k < 0) return false;
+    const b = BINDS[l[k].s];
+    return b < before || b < after || (b === before && b > 8 && !/^[+*]$/.test(l[k].s));
+  };
 function preprocess(src, warn) {
   const macros = new Map(),
     out = [],
@@ -509,9 +604,21 @@ function preprocess(src, warn) {
       if (va) ps.push(vn);
     }
     const body = t.slice(i);
+    if (!sys && !ps && body.length > 1) {
+      const num = (k) => /^(num|chr|str)$/.test(body[k]?.k) || (body[k]?.s === "-" && body[k + 1]?.k === "num");
+      if (body.at(-1).s === ";" && (num(0) || body[0].s === "(") && body.every((x) => x.s !== "{"))
+        warn(`the ';' is part of ${nm.s} and is pasted wherever ${nm.s} is used. Leave it out`, body.at(-1));
+      if (body[0].s === "=" && num(1))
+        warn(
+          `the '=' is part of ${nm.s} and is pasted wherever ${nm.s} is used. Write #define ${nm.s} ${body[1].s}`,
+          body[0],
+        );
+    }
     if (sys) for (const x of body) x.sys = true; // not written by the user
     macros.set(nm.s, { ps, va, body, from: sys && NAME_IN[nm.s] });
   }
+  /* a ## b */
+  const paste = (a, b) => lex(a.s + b.s).flatMap((z, k) => (z.k === "nl" ? [] : [{ ...z, sp: k ? z.sp : a.sp }]));
   function expand(toks, hide = new Set()) {
     const r = [];
     let q = toks.slice(),
@@ -536,6 +643,7 @@ function preprocess(src, warn) {
         continue;
       }
       let body,
+        loose = "", // what needs parentheses in the macro
         end = i;
       if (m.ps) {
         let j = i + 1;
@@ -562,8 +670,19 @@ function preprocess(src, warn) {
         if (args.length !== m.ps.length)
           throw new CErr(`macro "${t.s}" passed ${args.length} arguments, but takes ${m.ps.length}`, t);
         const at = (s) => m.ps.indexOf(s),
-          pre = args.map((a) => expand(a));
+          ready = [],
+          pre = (k) => (ready[k] ??= expand(args[k])),
+          /* what replaces a parameter stands where the parameter stood */
+          like = (l, x) => l.map((z, k) => (k ? z : { ...z, sp: x.sp }));
         body = [];
+        /* SQ(1 + 2) with a macro that says x * x */
+        for (let b = 0; b < m.body.length; b++) {
+          const x = m.body[b],
+            p = x.k === "id" && !x.sys ? at(x.s) : -1;
+          if (p < 0 || /^##?$/.test(m.body[b - 1]?.s) || m.body[b + 1]?.s === "##") continue;
+          if (torn(pre(p), binds(m.body, b - 1), binds(m.body, b + 1))) loose = `${x.s} in its definition: (${x.s})`;
+        }
+        let hole = false; // the operand before ## was an empty argument
         for (let b = 0; b < m.body.length; b++) {
           const x = m.body[b],
             y = m.body[b + 1];
@@ -573,38 +692,54 @@ function preprocess(src, warn) {
             b++;
             continue;
           }
-          if (x.s === "##" && body.length && y) {
+          if (x.s === "##" && y && (hole || body.length)) {
             let rhs = at(y.s) >= 0 ? args[at(y.s)] : [y];
             b++;
-            if (m.va && y.s === m.ps.at(-1) && body.at(-1).s === ",") {
+            if (!hole && m.va && y.s === m.ps.at(-1) && body.at(-1).s === ",") {
               if (rhs.length) body.push(...rhs);
               else body.pop();
               continue;
             }
             if (!rhs.length) continue;
-            const L = body.pop(),
-              g = lex(L.s + rhs[0].s).filter((z) => z.k !== "nl");
-            body.push(...g.map((z) => ({ ...z, sp: L.sp })), ...rhs.slice(1));
+            if (hole) body.push(...like(rhs, m.body[b - 2]));
+            else body.push(...paste(body.pop(), rhs[0]), ...rhs.slice(1));
+            hole = false;
             continue;
           }
           const p = x.k === "id" ? at(x.s) : -1;
-          if (p >= 0) body.push(...(m.body[b + 1]?.s === "##" ? args[p] : pre[p]));
+          hole = p >= 0 && y?.s === "##" && !args[p].length;
+          if (p >= 0) body.push(...like(y?.s === "##" ? args[p] : pre(p), x));
           else body.push(x);
         }
       } else {
         body = [];
-        for (let b = 0; b < m.body.length; b++) {
-          if (m.body[b + 1]?.s === "##") {
-            const g = lex(m.body[b].s + m.body[b + 2].s).filter((z) => z.k !== "nl");
-            body.push(...g);
-            b += 2;
-          } else body.push(m.body[b]);
-        }
+        for (let b = 0; b < m.body.length; b++)
+          if (m.body[b].s === "##" && body.length && m.body[b + 1]) body.push(...paste(body.pop(), m.body[++b]));
+          else body.push(m.body[b]);
       }
       if (m.from) needs(t.s, t);
+      const all = [r.at(-2), r.at(-1), ...q.slice(i, end + 1), q[end + 1]],
+        n = all.length;
+      if (!loose && !m.body[0]?.sys && torn(body, binds(all, 1), q[end + 1] ? binds(all, n - 1) : -1))
+        loose = "its whole definition";
+      if (loose && !t.h && !m.told) {
+        m.told = true;
+        const text = (l) => l.map((x, k) => (k && x.sp ? " " : "") + x.s).join(""),
+          outer = loose[0] === "i",
+          a = outer && binds(all, 1) >= 0 ? r.slice(-(ends(r.at(-2)) ? 2 : 1)) : [],
+          z = outer && binds(all, n - 1) >= 0 ? q.slice(end + 1, end + 3) : [],
+          old = text([...a, ...q.slice(i, end + 1), ...z]),
+          now = text([...a, ...body, ...z]);
+        if (now.length < 90)
+          warn(`${old} becomes ${now}, because a macro only pastes text. Put parentheses around ${loose}`, t);
+      }
       const h = new Set(m.ps ? [...(t.h || [])].filter((z) => q[end].h?.has(z)) : t.h || []);
       h.add(t.s);
-      q.splice(i, end - i + 1, ...body.map((x) => ({ ...x, l: t.l, c: t.c, h: x.h ? new Set([...x.h, ...h]) : h })));
+      q.splice(
+        i,
+        end - i + 1,
+        ...body.map((x, k) => ({ ...x, sp: k ? x.sp : t.sp, l: t.l, c: t.c, h: x.h ? new Set([...x.h, ...h]) : h })),
+      );
       i--;
       if (q.length > 2e6) throw new CErr("macro expansion is too large", t);
     }
@@ -959,6 +1094,743 @@ class Seg {
     this.d = new DataView(u.buffer);
   }
 }
+/* ---------- malloc ----------
+   The allocator of glibc 2.39, step by step and in the program's own memory: the size in front of every chunk, the lists of free chunks and
+   the heads of these lists are ordinary bytes. So blocks land where they land in a real program, and a program that overwrites them gets
+   what it would really get: a block in an odd place, or "corrupted size vs. prev_size".
+   M: the memory. rd(p) reads 8 bytes as a signed number, wr(p, x) writes them, lo(p) reads the low 4 bytes, copy(d, s, n), clear(p, n),
+   xor(d, a, b) stores the 8 bytes at a XOR (b >> 12), sbrk(n) and mmap(n) return an address or 0, munmap(p), die(text) stops the program,
+   arena: where malloc keeps its own variables. */
+const MALLOC = { FAST: 0x10, TOP: 0x60, REST: 0x68, BINS: 0x60, MAP: 0x860, SIZE: 0x898, TCACHE: 0x290 };
+function ptmalloc(M) {
+  const { rd, wr, lo, die, arena } = M,
+    PAGE = 4096,
+    MIN = 32,
+    KEY = [0xa7e2b462, 0x9d3f1c55], // in a real program this is random
+    TOP = arena + MALLOC.TOP,
+    REST = arena + MALLOC.REST,
+    FAST = arena + MALLOC.FAST,
+    HAVE_FAST = arena + 8,
+    UNSORTED = arena + MALLOC.BINS,
+    up = (n, a) => Math.ceil(n / a) * a;
+  let tcache = 0, // where the tcache is, once there is one
+    system = 0, // how much memory the heap has from the system
+    mapFrom = 128 * 1024, // from this size on, a block gets pages of its own
+    trimFrom = 128 * 1024,
+    maps = 0;
+  /* sizes are unsigned: a negative number here is a huge one */
+  const U = (x) => (x < 0 ? x + 2 ** 64 : x),
+    raw = (p) => U(rd(p + 8)),
+    size = (p) => {
+      const x = rd(p + 8);
+      return x - (lo(p + 8) & 7);
+    },
+    usize = (p) => U(size(p)),
+    prevUsed = (p) => lo(p + 8) & 1,
+    mapped = (p) => lo(p + 8) & 2,
+    head = (p, x) => wr(p + 8, x),
+    foot = (p, n) => wr(p + n, n),
+    headSize = (p, n) => head(p, n + (lo(p + 8) & 7)),
+    used = (p, n) => prevUsed(p + n), // is the chunk at p, of n bytes, in use? The chunk after it knows
+    setUsed = (p, n) => {
+      if (!prevUsed(p + n)) wr(p + n + 8, rd(p + n + 8) + 1);
+    },
+    clearUsed = (p) => {
+      if (prevUsed(p)) wr(p + 8, rd(p + 8) - 1);
+    },
+    fd = (p) => rd(p + 16),
+    bk = (p) => rd(p + 24),
+    setFd = (p, x) => wr(p + 16, x),
+    setBk = (p, x) => wr(p + 24, x),
+    fdN = (p) => rd(p + 32),
+    bkN = (p) => rd(p + 40),
+    setFdN = (p, x) => wr(p + 32, x),
+    setBkN = (p, x) => wr(p + 40, x),
+    odd = (p) => p % 16 !== 0,
+    small = (n) => U(n) < 1024,
+    bin = (i) => UNSORTED + (i - 1) * 16,
+    largeIndex = (n) => {
+      const s = (k) => Math.floor(n / 2 ** k);
+      return s(6) <= 48
+        ? 48 + s(6)
+        : s(9) <= 20
+          ? 91 + s(9)
+          : s(12) <= 10
+            ? 110 + s(12)
+            : s(15) <= 4
+              ? 119 + s(15)
+              : s(18) <= 2
+                ? 124 + s(18)
+                : 126;
+    },
+    index = (n) => (small(n) ? n / 16 : largeIndex(n)),
+    fastIndex = (n) => (Math.floor(U(n) / 16) % 2 ** 28) - 2,
+    request = (n) => Math.max(MIN, up(n + 8, 16));
+
+  /* ----- the tcache: 64 lists of up to 7 free blocks each ----- */
+  const slot = (n) => (n < 0 ? 64 : Math.min(64, Math.floor((n - 17) / 16))),
+    countAt = (i) => tcache + 2 * i,
+    count = (i) => lo(countAt(i)) & 0xffff,
+    setCount = (i, n) => M.wr2(countAt(i), n),
+    entry = (i) => tcache + 128 + 8 * i,
+    room = (i) => tcache && i < 64 && count(i) < 7;
+  function stash(p, i) {
+    const e = p + 16;
+    M.key(e + 8, KEY);
+    M.xor(e, entry(i), e); // the pointer to the next one is mixed with the address it stands at
+    wr(entry(i), e);
+    setCount(i, count(i) + 1);
+  }
+  function unstash(i) {
+    const e = rd(entry(i));
+    if (odd(e)) die("malloc(): unaligned tcache chunk detected");
+    M.xor(entry(i), e, e);
+    setCount(i, count(i) - 1);
+    wr(e + 8, 0);
+    return e;
+  }
+  const reveal = (p) => M.reveal(p + 16);
+  function begin() {
+    if (tcache) return;
+    const p = take(MALLOC.TCACHE - 16);
+    if (!p) return;
+    M.clear(p, MALLOC.TCACHE - 16);
+    tcache = p;
+  }
+  function init() {
+    if (rd(TOP)) return;
+    for (let i = 1; i < 128; i++) {
+      setFd(bin(i), bin(i));
+      setBk(bin(i), bin(i));
+    }
+    wr(TOP, UNSORTED);
+  }
+
+  /* ----- lists ----- */
+  function unlink(p) {
+    if (size(p) !== rd(p + size(p))) die("corrupted size vs. prev_size");
+    const f = fd(p),
+      b = bk(p);
+    if (bk(f) !== p || fd(b) !== p) die("corrupted double-linked list");
+    setBk(f, b);
+    setFd(b, f);
+    if (!small(raw(p)) && fdN(p)) {
+      const fn = fdN(p),
+        bn = bkN(p);
+      if (bkN(fn) !== p || fdN(bn) !== p) die("corrupted double-linked list (not small)");
+      if (!fdN(f)) {
+        if (fn === p) {
+          setFdN(f, f);
+          setBkN(f, f);
+        } else {
+          setFdN(f, fn);
+          setBkN(f, bn);
+          setBkN(fn, f);
+          setFdN(bn, f);
+        }
+      } else {
+        setBkN(fn, bn);
+        setFdN(bn, fn);
+      }
+    }
+  }
+  const noNext = (p, n) => {
+    if (!small(n)) {
+      setFdN(p, 0);
+      setBkN(p, 0);
+    }
+  };
+  function unsorted(p, n, text) {
+    const f = fd(UNSORTED);
+    if (bk(f) !== UNSORTED) die(text);
+    setFd(p, f);
+    setBk(p, UNSORTED);
+    noNext(p, n);
+    setFd(UNSORTED, p);
+    setBk(f, p);
+  }
+  /* gives n bytes of the chunk p, which has z, and returns the block */
+  function split(p, z, n) {
+    head(p, n + 1);
+    head(p + n, z - n + 1);
+    foot(p + n, z - n);
+    return p + 16;
+  }
+
+  /* ----- free ----- */
+  function consolidate() {
+    M.wr4(HAVE_FAST, 0);
+    for (let i = 0; i < 10; i++) {
+      let p = rd(FAST + 8 * i);
+      wr(FAST + 8 * i, 0);
+      while (p) {
+        if (odd(p)) die("malloc_consolidate(): unaligned fastbin chunk detected");
+        if (fastIndex(size(p)) !== i) die("malloc_consolidate(): invalid chunk size");
+        const next = reveal(p);
+        let n = size(p);
+        const after = p + n,
+          z = size(after);
+        if (!prevUsed(p)) {
+          const b = rd(p);
+          n += b;
+          p -= b;
+          if (size(p) !== b) die("corrupted size vs. prev_size in fastbins");
+          unlink(p);
+        }
+        if (after !== rd(TOP)) {
+          if (!used(after, z)) {
+            n += z;
+            unlink(after);
+          } else clearUsed(after);
+          const f = fd(UNSORTED);
+          setFd(UNSORTED, p);
+          setBk(f, p);
+          noNext(p, n);
+          head(p, n + 1);
+          setBk(p, UNSORTED);
+          setFd(p, f);
+          foot(p, n);
+        } else {
+          head(p, n + z + 1);
+          wr(TOP, p);
+        }
+        p = next;
+      }
+    }
+  }
+  function trim(pad) {
+    const top = rd(TOP),
+      n = usize(top),
+      area = n - MIN - 1;
+    if (area <= pad) return;
+    const extra = Math.floor((area - pad) / PAGE) * PAGE;
+    if (!extra || M.sbrk(0) !== top + n) return;
+    M.sbrk(-extra);
+    system -= extra;
+    head(top, n - extra + 1);
+  }
+  /* turns p, whose neighbour before it is in use, into a free chunk */
+  function release(p, n, next, z) {
+    if (next !== rd(TOP)) {
+      if (!used(next, z)) {
+        unlink(next);
+        n += z;
+      } else clearUsed(next);
+      unsorted(p, n, "free(): corrupted unsorted chunks");
+      head(p, n + 1);
+      foot(p, n);
+    } else {
+      n += z;
+      head(p, n + 1);
+      wr(TOP, p);
+    }
+    return n;
+  }
+  function tidy(n) {
+    if (U(n) < 65536) return;
+    if (lo(HAVE_FAST)) consolidate();
+    if (usize(rd(TOP)) >= trimFrom) trim(128 * 1024);
+  }
+  function merge(p, n) {
+    const top = rd(TOP),
+      next = p + n;
+    if (p === top) die("double free or corruption (top)");
+    if (next >= top + size(top)) die("double free or corruption (out)");
+    if (!prevUsed(next)) die("double free or corruption (!prev)");
+    const z = size(next);
+    if (raw(next) <= 16 || U(z) >= system) die("free(): invalid next size (normal)");
+    if (!prevUsed(p)) {
+      const b = rd(p);
+      n += b;
+      p -= b;
+      if (size(p) !== b) die("corrupted size vs. prev_size while consolidating");
+      unlink(p);
+    }
+    tidy(release(p, n, next, z));
+  }
+  function give(p) {
+    const n = size(p);
+    if (!n || U(p) > 2 ** 64 - U(n) || odd(p)) die("free(): invalid pointer"); // the first is how glibc's test turns out for 0
+    if (U(n) < MIN || lo(p + 8) & 8) die("free(): invalid size");
+    const i = slot(U(n));
+    if (tcache && i < 64) {
+      if (M.keyed(p + 24, KEY)) {
+        let k = 0;
+        for (let t = rd(entry(i)); t; t = M.reveal(t), k++) {
+          if (k >= 7) die("free(): too many chunks detected in tcache");
+          if (odd(t)) die("free(): unaligned chunk detected in tcache 2");
+          if (t === p + 16) die("free(): double free detected in tcache 2");
+        }
+      }
+      if (count(i) < 7) return stash(p, i);
+    }
+    if (U(n) <= 128) {
+      const next = p + n;
+      if (raw(next) <= 16 || usize(next) >= system) die("free(): invalid next size (fast)");
+      M.wr4(HAVE_FAST, 1);
+      const f = FAST + 8 * fastIndex(n);
+      if (rd(f) === p) die("double free or corruption (fasttop)");
+      M.xor(p + 16, f, p + 16);
+      wr(f, p);
+    } else merge(p, n);
+  }
+
+  /* ----- malloc ----- */
+  function grow(n) {
+    if (n >= mapFrom && maps < 65536) {
+      const z = up(n + 8, PAGE),
+        p = M.mmap(z);
+      if (p) {
+        maps++;
+        wr(p, 0);
+        head(p, z + 2);
+        return p + 16;
+      }
+    }
+    const top = rd(TOP),
+      z = top === UNSORTED ? 0 : usize(top),
+      end = top + z;
+    if (top !== UNSORTED && !(z >= MIN && prevUsed(top) && end % PAGE === 0))
+      die(
+        "Fatal glibc error: malloc.c:2599 (sysmalloc): assertion failed: (old_top == initial_top (av) && old_size == 0) || ((unsigned long) (old_size) >= MINSIZE && prev_inuse (old_top) && ((unsigned long) old_end & (pagesize - 1)) == 0)",
+      );
+    const want = up(n + 128 * 1024 + MIN - z, PAGE),
+      at = M.sbrk(want);
+    if (!at) return 0;
+    system += want;
+    if (at === end && z) head(top, want + z + 1);
+    else {
+      /* the first time, or the program called sbrk itself in between */
+      if (z) system += at - end;
+      const skip = at % 16 ? 16 - (at % 16) : 0;
+      let more = skip + z;
+      more += up(at + want + more, PAGE) - (at + want + more);
+      if (more && !M.sbrk(more)) more = 0;
+      const t = at + skip;
+      wr(TOP, t);
+      head(t, want + more - skip + 1);
+      system += more;
+      if (z) {
+        const keep = Math.floor((z - 32) / 16) * 16;
+        head(top, keep + 1);
+        head(top + keep, 17);
+        head(top + keep + 16, 17);
+        if (keep >= MIN) give(top);
+      }
+    }
+    const p = rd(TOP),
+      s = usize(p);
+    if (s < n + MIN) return 0;
+    wr(TOP, p + n);
+    head(p, n + 1);
+    head(p + n, s - n + 1);
+    return p + 16;
+  }
+  function take(bytes) {
+    init();
+    const n = request(bytes),
+      ti = slot(n),
+      cached = tcache && ti < 64;
+    let i;
+    if (n <= 128) {
+      const f = FAST + 8 * fastIndex(n),
+        p = rd(f);
+      if (p) {
+        if (odd(p)) die("malloc(): unaligned fastbin chunk detected 2");
+        M.xor(f, p + 16, p + 16);
+        if (fastIndex(size(p)) !== fastIndex(n)) die("malloc(): memory corruption (fast)");
+        /* others of the same size move to the tcache */
+        if (cached)
+          for (let q; count(ti) < 7 && (q = rd(f));) {
+            if (odd(q)) die("malloc(): unaligned fastbin chunk detected 3");
+            M.xor(f, q + 16, q + 16);
+            stash(q, ti);
+          }
+        return p + 16;
+      }
+    }
+    if (small(n)) {
+      i = n / 16;
+      const b = bin(i),
+        p = bk(b);
+      if (p !== b) {
+        const q = bk(p);
+        if (fd(q) !== p) die("malloc(): smallbin double linked list corrupted");
+        setUsed(p, n);
+        setBk(b, q);
+        setFd(q, b);
+        if (cached)
+          for (let t; count(ti) < 7 && (t = bk(b)) !== b;) {
+            const q = bk(t);
+            setUsed(t, n);
+            setBk(b, q);
+            setFd(q, b);
+            stash(t, ti);
+          }
+        return p + 16;
+      }
+    } else {
+      i = largeIndex(n);
+      if (lo(HAVE_FAST)) consolidate();
+    }
+    for (;;) {
+      let kept = false;
+      for (let k = 0, p; k < 10000 && (p = bk(UNSORTED)) !== UNSORTED; ) {
+        const b = bk(p),
+          z = size(p),
+          next = p + z;
+        if (U(z) <= 16 || U(z) > system) die("malloc(): invalid size (unsorted)");
+        if (raw(next) < 16 || raw(next) > system) die("malloc(): invalid next size (unsorted)");
+        if (rd(next) - (lo(next) & 7) !== z) die("malloc(): mismatching next->prev_size (unsorted)");
+        if (fd(b) !== p || fd(p) !== UNSORTED) die("malloc(): unsorted double linked list corrupted");
+        if (prevUsed(next)) die("malloc(): invalid next->prev_inuse (unsorted)");
+        if (small(n) && b === UNSORTED && p === rd(REST) && z > n + MIN) {
+          const r = p + n;
+          setBk(UNSORTED, r);
+          setFd(UNSORTED, r);
+          wr(REST, r);
+          setBk(r, UNSORTED);
+          setFd(r, UNSORTED);
+          noNext(r, z - n);
+          return split(p, z, n);
+        }
+        setBk(UNSORTED, b);
+        setFd(b, UNSORTED);
+        if (z === n) {
+          setUsed(p, z);
+          if (cached && count(ti) < 7) {
+            stash(p, ti);
+            kept = true;
+            continue;
+          }
+          return p + 16;
+        }
+        /* it goes into the bin for its size; the large ones are kept in order */
+        const w = index(z);
+        let q = bin(w),
+          f = fd(q);
+        if (!small(z)) {
+          if (f !== q) {
+            const s = z + 1;
+            if (s < raw(bk(q))) {
+              f = q;
+              q = bk(q);
+              const first = fd(f);
+              setFdN(p, first);
+              setBkN(p, bkN(first));
+              setFdN(bkN(first), p);
+              setBkN(first, p);
+            } else {
+              while (s < raw(f)) f = fdN(f);
+              if (s === raw(f)) f = fd(f);
+              else {
+                setFdN(p, f);
+                setBkN(p, bkN(f));
+                if (fdN(bkN(f)) !== f) die("malloc(): largebin double linked list corrupted (nextsize)");
+                setBkN(f, p);
+                setFdN(bkN(p), p);
+              }
+              q = bk(f);
+              if (fd(q) !== f) die("malloc(): largebin double linked list corrupted (bk)");
+            }
+          } else {
+            setFdN(p, p);
+            setBkN(p, p);
+          }
+        }
+        const word = arena + MALLOC.MAP + 4 * (w >> 5);
+        M.wr4(word, (lo(word) | (1 << (w & 31))) >>> 0);
+        setBk(p, q);
+        setFd(p, f);
+        setBk(f, p);
+        setFd(q, p);
+        k++;
+      }
+      if (kept) return unstash(ti);
+      if (!small(n)) {
+        const b = bin(i);
+        let p = fd(b);
+        if (p !== b && raw(p) >= n) {
+          p = bkN(p);
+          while (usize(p) < n) p = bkN(p);
+          if (p !== bk(b) && raw(p) === raw(fd(p))) p = fd(p);
+          return carve(p, n, false, "malloc(): corrupted unsorted chunks");
+        }
+      }
+      /* the next larger bin that has something */
+      for (let b = i + 1; b < 128; b++) {
+        const word = arena + MALLOC.MAP + 4 * (b >> 5),
+          bits = lo(word);
+        if (!(bits & (1 << (b & 31)))) continue;
+        const p = bk(bin(b));
+        if (p === bin(b)) {
+          M.wr4(word, (bits & ~(1 << (b & 31))) >>> 0);
+          continue;
+        }
+        return carve(p, n, small(n), "malloc(): corrupted unsorted chunks 2");
+      }
+      const top = rd(TOP),
+        z = top === UNSORTED ? 0 : usize(top);
+      if (z > system) die("malloc(): corrupted top size");
+      if (z >= n + MIN) {
+        wr(TOP, top + n);
+        head(top, n + 1);
+        head(top + n, z - n + 1);
+        return top + 16;
+      }
+      if (lo(HAVE_FAST)) {
+        consolidate();
+        i = index(n);
+      } else return grow(n);
+    }
+  }
+  /* takes the free chunk p out of its bin and gives n bytes of it */
+  function carve(p, n, rest, text) {
+    const z = size(p);
+    unlink(p);
+    if (z - n < MIN) {
+      setUsed(p, z);
+      return p + 16;
+    }
+    unsorted(p + n, z - n, text);
+    if (rest) wr(REST, p + n);
+    return split(p, z, n);
+  }
+
+  /* ----- what the program calls ----- */
+  const tooMuch = (n) => !(n >= 0 && n <= 2 ** 63 - 1 - 32),
+    malloc = (n) => {
+      if (tooMuch(n)) return 0;
+      init();
+      begin();
+      const i = slot(request(n));
+      return tcache && i < 64 && count(i) ? unstash(i) : take(n);
+    },
+    free = (mem) => {
+      const p = mem - 16;
+      init();
+      if (mapped(p)) {
+        const z = size(p);
+        if (raw(p) > mapFrom && raw(p) <= 32 << 20) {
+          mapFrom = z;
+          trimFrom = 2 * z;
+        }
+        const from = p - rd(p),
+          low = mem % PAGE;
+        if (from % PAGE || (rd(p) + z) % PAGE || (low && Math.log2(low) % 1)) die("munmap_chunk(): invalid pointer");
+        maps--;
+        M.munmap(from);
+        return;
+      }
+      begin();
+      give(p);
+    };
+  function realloc(mem, bytes) {
+    const p = mem - 16;
+    if (mapped(p)) {
+      const lead = rd(p),
+        z = up(request(bytes) + lead + 8, PAGE),
+        had = lead + size(p);
+      if (z === had) return mem;
+      const q = M.mmap(z);
+      if (!q) return 0;
+      M.copy(q, p - lead, Math.min(z, had));
+      M.munmap(p - lead);
+      head(q + lead, z - lead + 2);
+      return q + lead + 16;
+    }
+    begin();
+    const old = size(p);
+    if (!old || U(p) > 2 ** 64 - U(old) || odd(p)) die("realloc(): invalid pointer");
+    if (tooMuch(bytes)) return 0;
+    const n = request(bytes),
+      next = p + old,
+      z = size(next);
+    if (raw(p) <= 16 || U(old) >= system) die("realloc(): invalid old size");
+    if (raw(next) <= 16 || U(z) >= system) die("realloc(): invalid next size");
+    let have = old;
+    if (old < n) {
+      const top = rd(TOP);
+      if (next === top && old + z >= n + MIN) {
+        headSize(p, n);
+        wr(TOP, p + n);
+        head(p + n, old + z - n + 1);
+        return mem;
+      }
+      if (next !== top && !used(next, z) && old + z >= n) {
+        unlink(next);
+        have = old + z;
+      } else {
+        const q = take(n - 15);
+        if (!q) return 0;
+        if (q - 16 === next) have = old + size(next);
+        else {
+          M.copy(q, mem, old - 8);
+          give(p);
+          return q;
+        }
+      }
+    }
+    if (have - n < MIN) {
+      headSize(p, have);
+      setUsed(p, have);
+    } else {
+      headSize(p, n);
+      head(p + n, have - n + 1);
+      setUsed(p + n, have - n);
+      give(p + n);
+    }
+    return mem;
+  }
+  function aligned(a, bytes) {
+    if (a <= 16) return malloc(bytes);
+    if (tooMuch(bytes)) return 0;
+    init();
+    begin();
+    a = Math.max(a, MIN);
+    const n = request(bytes),
+      i = slot(n);
+    /* a block in the tcache may already stand right */
+    if (tcache && i < 64 && count(i))
+      for (let at = entry(i), e = rd(at); e; at = e, e = M.reveal(e))
+        if (e % a === 0) {
+          if (at === entry(i)) return unstash(i);
+          M.xor(at, e, e);
+          M.xor(at, at, at);
+          setCount(i, count(i) - 1);
+          wr(e + 8, 0);
+          return e;
+        }
+    const m = take(n + a + MIN);
+    if (!m) return 0;
+    let p = m - 16;
+    if (m % a) {
+      let q = up(m, a) - 16;
+      if (q - p < MIN) q += a;
+      const lead = q - p,
+        z = size(p) - lead;
+      if (mapped(p)) {
+        wr(q, rd(p) + lead);
+        head(q, z + 2);
+        return q + 16;
+      }
+      head(q, z + 1);
+      setUsed(q, z);
+      headSize(p, lead);
+      merge(p, lead);
+      p = q;
+    }
+    if (!mapped(p)) {
+      const z = size(p),
+        next = p + z,
+        s = size(next);
+      if (z > n && (z - n >= MIN || next === rd(TOP) || !used(next, s))) {
+        headSize(p, n);
+        head(p + n, z - n + 1);
+        tidy(release(p + n, z - n, next, s));
+      }
+    }
+    return p + 16;
+  }
+  return {
+    malloc,
+    free,
+    realloc,
+    aligned,
+    /* calloc does not look in the tcache */
+    calloc: (n) => {
+      if (tooMuch(n)) return 0;
+      init();
+      begin();
+      return take(n);
+    },
+    usable: (mem) => (mapped(mem - 16) ? size(mem - 16) - 16 : size(mem - 16) - 8),
+    get tcache() {
+      return tcache;
+    },
+    /* Walks the whole heap and the free lists, for the Chunks view. heapBase..heapEnd is the sbrk area; maps are the mmapped chunks.
+       Each chunk: [addr, prev_size field, size field, where]. where: 0 in use, or "tcache 3", "fastbin", "unsorted", "small 5", "large 97", "top", "mmap".
+       Returns {chunks, lists} where lists is for the panel of free lists. Reads only; never throws. */
+    view(heapBase, heapEnd, mapChunks) {
+      const where = new Map(),
+        lists = [],
+        safe = (f, d) => {
+          try {
+            return f();
+          } catch {
+            return d;
+          }
+        },
+        chain = (name, head, next, max, label) => {
+          const items = [];
+          let p = head,
+            seen = new Set();
+          for (let k = 0; k < max && p && !seen.has(p); k++) {
+            seen.add(p);
+            const c = p - 16;
+            items.push(c);
+            if (!where.has(c)) where.set(c, label(k));
+            p = safe(() => next(p), 0);
+          }
+          return items;
+        };
+      if (!rd(TOP)) return { chunks: [], lists: [] };
+      /* tcache: 64 singly-linked lists, pointers mixed with their address */
+      if (tcache) {
+        const T = [];
+        for (let i = 0; i < 64; i++) {
+          const c = safe(() => count(i), 0);
+          if (!c) continue;
+          const got = chain("t", safe(() => rd(entry(i)), 0), (p) => M.reveal(p), 8, () => `tcache ${i}`);
+          T.push([i, 16 * i + 32, c, got.length]);
+        }
+        if (T.length) lists.push(["tcache", T]);
+      }
+      /* fastbins: 10 singly-linked lists, pointers mixed with their address */
+      const F = [];
+      for (let i = 0; i < 10; i++) {
+        const got = chain("f", safe(() => rd(FAST + 8 * i), 0), (p) => M.reveal(p), 40, () => "fastbin");
+        if (got.length) F.push([(i + 1) * 16 + 16, got.length]);
+      }
+      if (F.length) lists.push(["fastbins", F]);
+      /* the 127 doubly-linked bins; bin 1 is the unsorted list */
+      const U = chain("u", safe(() => fd(UNSORTED), UNSORTED), (p) => fd(p - 16 + 16), 200, () => "unsorted").filter(
+        (c) => c !== UNSORTED - 16,
+      );
+      if (U.length) lists.push(["unsorted", U.map((c) => [c, safe(() => usize(c), 0)])]);
+      const bins = [];
+      for (let i = 2; i < 128; i++) {
+        const b = bin(i);
+        let got = [],
+          p = safe(() => fd(b), b),
+          seen = new Set();
+        for (let k = 0; k < 200 && p !== b && !seen.has(p); k++) {
+          seen.add(p);
+          got.push(p);
+          if (!where.has(p)) where.set(p, small(i * 16) ? `small ${i}` : `large ${i}`);
+          p = safe(() => fd(p), b);
+        }
+        if (got.length) bins.push([i, i < 64 ? i * 16 : 0, got.map((c) => [c, safe(() => usize(c), 0)])]);
+      }
+      if (bins.length) lists.push(["bins", bins]);
+      const top = rd(TOP);
+      where.set(top, "top");
+      /* now walk straight through memory */
+      const chunks = [];
+      let p = heapBase,
+        guard = 0;
+      while (p >= heapBase && p < heapEnd && p <= top && guard++ < 20000) {
+        const n = safe(() => raw(p) & -8, 0);
+        if (n < 32) break;
+        chunks.push([p, safe(() => rd(p), 0), safe(() => raw(p), 0), p === top ? "top" : where.get(p) || 0]);
+        if (p === top) break;
+        p += n;
+      }
+      for (const m of mapChunks) chunks.push([m - 16, 0, safe(() => raw(m - 16), 0), "mmap"]);
+      return { chunks, lists, tcache, arena: TOP - 8 };
+    },
+  };
+}
 function f80put(d, o, x) {
   const b = new DataView(new ArrayBuffer(8));
   b.setFloat64(0, x);
@@ -1003,20 +1875,32 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
   let count = 0,
     starved = false;
   const srcLines = source.split("\n");
-  let warns = "";
+  const warns = [], // {at: [line, column], s: the text}
+    /* in the order of the lines: the preprocessor and the parser each go through the whole program */
+    told = () =>
+      warns
+        .sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1])
+        .map((w) => w.s)
+        .join("");
   const show = (kind, m, t) => {
     const l = t?.l || 1,
       c = (t?.c || 0) + 1;
     return `main.c:${l}:${c}: ${kind}: ${m}\n${String(l).padStart(5)} | ${srcLines[l - 1] ?? ""}\n      | ${(srcLines[l - 1] ?? "").slice(0, c - 1).replace(/[^\t]/g, " ")}^\n`;
   };
+  const said = new Set();
   const warn = (m, t) => {
-    if (warns.length < 20000) warns += show("warning", m, t);
+    const k = `${t?.l} ${t?.c} ${m}`; // some initializers are read twice
+    if (warns.length > 150 || said.has(k)) return;
+    said.add(k);
+    warns.push({ at: [t?.l || 1, t?.c || 0], s: show("warning", m, t) });
   };
   let prog;
   try {
     prog = build();
   } catch (e) {
-    if (e instanceof CErr) return { compile: warns + show("error", e.message, e.tok), line: e.tok?.l || null };
+    if (e instanceof CErr) return { compile: told() + show("error", e.message, e.tok), line: e.tok?.l || null };
+    if (e instanceof Fault)
+      return { compile: told() + show("error", e.message + " This constant has no value", e.tok), line: null };
     if (e instanceof RangeError) return { compile: "The program is nested too deeply to parse.", line: null };
     throw e;
   }
@@ -1029,8 +1913,12 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       DATA = new Seg(0x555555580000, 1 << 16, "data"),
       HEAP = new Seg(0x555560000000, 1 << 16, "heap"),
       MAP = new Seg(0x7ffff7000000, 4096, "map"),
-      STK = new Seg(0x7ffffffff000 - (8 << 20), 8 << 20, "stack");
-    const segs = [STK, HEAP, DATA, RO, MAP],
+      STK = new Seg(0x7ffffffff000 - (8 << 20), 8 << 20, "stack"),
+      LIBC = new Seg(0x7ffff7e03000, 8192, "libc"); // malloc keeps the heads of its lists here
+    HEAP.e = HEAP.b; // there is no heap until malloc asks for one
+    LIBC.k.fill(1);
+    LIBC.sh.fill(1);
+    const segs = [STK, HEAP, DATA, RO, MAP, LIBC],
       hex = (n) => "0x" + n.toString(16);
     const BIGP = 2 ** 53,
       np = (v) => (v < 9007199254740992n ? Number(v) : v),
@@ -1081,7 +1969,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       };
     const note = (m, id) => {
       const k = (cur ? cur.fn.n + cur.l : "") + (id || m);
-      if (quiet || noted.has(k) || noted.size > 300) return;
+      if (!cur || quiet || noted.has(k) || noted.size > 300) return;
       noted.add(k);
       pending.push(m);
     };
@@ -1139,17 +2027,32 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       }
       return null;
     }
+    /* Marks the variables of a block as gone when it ends (state 5) and as there again when it starts (state 1). Only those that a pointer
+       can reach: arrays, structs and what & was used on. */
+    const alive = (list, k) => {
+      for (const s of list)
+        if (s.addr || !isScalar(s.t)) if (!s.vla) STK.k.fill(k, FP - s.off - STK.b, FP - s.off - STK.b + s.t.s);
+    };
     function trespass(s, o, n, w) {
       const q = odd(s, o, n),
         k = s.k[q],
         p = s.b + o,
         verb = w ? "wrote" : "read";
       if (q < 0) return;
-      if (s === MAP)
+      if (s === MAP) {
+        if (k === 4)
+          throw new Fault(
+            "SIGSEGV",
+            `This line ${verb} memory that ${blocks.some((b) => b.pages && b.st && p >= b.p && p < b.p + b.n) ? "free already gave back to the system. A large block has pages of its own, which are gone after free" : "munmap already gave back"}.`,
+          );
+        const b = blocks.find((b) => b.pages && !b.st && p >= b.p - 16 && p < b.p + b.n + 4096);
         return note(
-          `This line ${verb} ${k === 4 ? "memory that munmap already gave back" : "outside the memory that mmap returned"}.`,
+          b
+            ? `This line ${verb} ${nb(n)} ${p < b.p ? "before the start" : "past the end"} of a ${b.n}-byte heap block.`
+            : `This line ${verb} outside the memory that mmap returned.`,
           "map" + k,
         );
+      }
       if (s === HEAP) {
         if (k === 4) return note(`This line ${verb} heap memory that was already freed (use after free).`, "uaf");
         for (const b of blocks)
@@ -1167,6 +2070,16 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return note(`This line ${verb} heap memory that malloc never handed out.`, "wild" + w);
       }
       if (s === STK) {
+        if (k === 5) {
+          const a = s.b + q,
+            of = frames.flatMap((f) =>
+              (f.fn.def.inner || []).filter((x) => a >= f.fp - x.off && a < f.fp - x.off + x.t.s),
+            );
+          return note(
+            `This line ${verb} ${of.length === 1 ? `${of[0].n}, but the block { } that ${of[0].n} belongs to has ended` : "a variable of a block { } that has ended"}. The compiler may use its memory for something else.`,
+            "gone",
+          );
+        }
         if (k === 2) {
           const f = frames.find((f) => s.b + q >= f.fp && s.b + q < f.fp + 16),
             at = f ? s.b + q - f.fp : 0;
@@ -1196,6 +2109,70 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         hi = h && (text ? h.hi : h.any);
       if (h && p + n > hi) note(`This line wrote ${nb(n)} into ${h.an}, which has room for ${hi - p}.`, "room");
     };
+    /* fgets(s, 50, stdin) with room for 5: fine for a short line, so it is easy to miss. n: what the call may store, got: what it did store. */
+    const allow = (what, p, n, got, text) => {
+      if (typeof p !== "number" || !(n > 0)) return;
+      const h = locate(p),
+        b = !h && blocks.find((b) => b.st === 0 && p >= b.p && p < b.p + b.n),
+        has = h ? (text ? h.hi : h.any) - p : b ? b.p + b.n - p : Infinity;
+      if (n > has && got <= has)
+        note(
+          `${what} may store up to ${nb(n)} here, but ${h ? h.an : "the heap block"} has room for ${has}. It fits this time, and a longer input overflows it.`,
+          "allow",
+        );
+    };
+    /* Which array or variable a pointer variable points into: address of the pointer variable -> {v: the value it had then, lo, hi, n: the
+       name, t: the type}. Known only for a pointer that was set from an array, from &x or from a pointer for which it is known. */
+    const aims = new Map(),
+      aim = (p) => {
+        const r = aims.get(p);
+        if (!r) return null;
+        const s = p >= STK.b ? STK : p >= HEAP.b && p < HEAP.e ? HEAP : p >= DATA.b && p < DATA.e ? DATA : null;
+        if (!s) return null;
+        const o = p - s.b;
+        return s.d.getUint32(o, true) + s.d.getUint32(o + 4, true) * 4294967296 === r.v ? r : null; // else something else wrote to it
+      },
+      /* the pointer variable at p was given the value v. r: where that value came from */
+      took = (p, v, r) => {
+        if (r) aims.set(p, { v, lo: r.lo, hi: r.hi, n: r.n, t: r.t });
+        else if (aims.size) aims.delete(p);
+      },
+      moved = (p, old, v) => {
+        const r = aims.get(p);
+        if (r) r.v === old ? (r.v = v) : aims.delete(p);
+      },
+      /* kind: "[" for p[i], "*" for *p, or the name of a member */
+      strayed = (r, p, z, kind, by) => {
+        if (quiet) return;
+        const list = r.t.k === "arr" && r.t.t.s,
+          d = (p - r.v) / z,
+          what = !by
+            ? "This address"
+            : kind === "["
+              ? `${by}[${Number.isInteger(d) ? d : "…"}]`
+              : kind === "*p++"
+                ? `*${by}`
+                : kind !== "*"
+                  ? `${by}->${kind}`
+                  : d && Number.isInteger(d)
+                    ? `*(${by} ${d < 0 ? "-" : "+"} ${Math.abs(d)})`
+                    : `*${by}`,
+          k = r.lo >= STK.b ? frames.findIndex((f) => f.fp > r.lo) : -1,
+          far = k >= 0 && frames.findLastIndex((f) => f.fp > r.lo) !== frames.length - 1,
+          of = far ? frames.findLast((f) => f.fp > r.lo).fn.n : "",
+          name = far ? `the ${list ? "array" : "variable"} ${r.n} of ${of}()` : r.n,
+          n = list ? alen(r.t) : 0,
+          past = p >= r.hi ? p - r.hi : r.lo - p;
+        note(
+          `${what} is outside ${name}, which ${by || "the pointer"} points into. ${far ? "It" : r.n} ` +
+            (!list
+              ? `is ${nb(r.hi - r.lo)} long, and this is ${p < r.lo ? `${nb(past)} before it` : past > 0 ? `${nb(past)} after its end` : "right after its end"}.`
+              : r.t.t.k === "arr"
+                ? `has ${n} rows of ${alen(r.t.t)}.`
+                : `has ${n} element${n === 1 ? "" : "s"}, so the last valid index is ${n - 1}.`),
+          "aim" + r.n + by,
+        );
+      };
     const outside = (nm, i, n) =>
       note(
         `${nm ? `${nm}[${i}]` : `Index ${i}`} is outside the array. ${nm ? "It" : "The array"} has ${n} element${n === 1 ? "" : "s"}, so the last valid index is ${n - 1}.`,
@@ -1382,7 +2359,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       putBytes(p, { d: Uint8Array.from([...b, 0]), s: new Uint8Array(b.length + 1).fill(1) });
     };
     const grow = (s, n) => {
-      if (n > s.n) s.alloc((Math.max(n, s.n * 2) + 255) & ~255);
+      if (n > s.n) s.alloc((Math.max(n, Math.min(s.n * 2, s.n + (32 << 20))) + 255) & ~255);
     };
     const align = (n, a) => Math.ceil(n / a) * a;
     const dataAlloc = (n, a) => {
@@ -1413,61 +2390,217 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return p;
     };
 
-    /* ----- heap: 16-byte chunks with headers and last-in first-out reuse, like glibc's tcache ----- */
+    /* ----- heap. ptmalloc does what glibc does with the memory; here is what Stepframe itself has to know about the blocks ----- */
     const blocks = [],
-      liveBlk = new Map(),
-      bins = new Map();
-    let brk = 0x290;
-    function malloc(n) {
-      if (n > 128 << 20 || n < 0) return 0;
-      const sz = Math.max(32, n + 8 + 15 - ((n + 8 + 15) % 16));
-      let p,
-        bin = bins.get(sz);
-      if (bin && bin.length) p = bin.pop();
-      else {
-        if (brk + sz > 256 << 20) return 0;
-        grow(HEAP, brk + sz + 16);
-        p = HEAP.b + brk + 16;
-        brk += sz;
-        quiet++;
-        SV.u8(p - 8, BigInt(sz | 1));
-        undef(p, sz - 8);
+      liveBlk = new Map(), // address -> block
+      freed = new Set(), // freed blocks whose memory has not been used again
+      library = new Map(); // blocks that the C library made for itself: address -> what for
+    let heapTop = 0;
+    const seg8 = (p, w) =>
+        p >= HEAP.b && p + 8 <= HEAP.e ? HEAP : p >= LIBC.b && p + 8 <= LIBC.e ? LIBC : at(p, 8, w),
+      hi32 = (p) => Math.floor(p / 17592186044416), // bits 12 and up, in two halves
+      lo32 = (p) => Math.floor(p / 4096) >>> 0,
+      put64 = (p, lo, hi) => {
+        const s = seg8(p, 1),
+          o = p - s.b;
+        s.d.setUint32(o, lo, true);
+        s.d.setUint32(o + 4, hi, true);
+        touch(s, o, 8);
+      },
+      MEM = {
+        arena: LIBC.b + 0xac0,
+        rd(p) {
+          const s = seg8(p, 0),
+            o = p - s.b;
+          return s.d.getInt32(o + 4, true) * 4294967296 + s.d.getUint32(o, true);
+        },
+        lo(p) {
+          const s = seg8(p, 0);
+          return s.d.getUint32(p - s.b, true);
+        },
+        wr: (p, x) => put64(p, x >>> 0, Math.floor(x / 4294967296) >>> 0),
+        wr2: (p, x) => SV.u2(p, x & 65535),
+        wr4: (p, x) => SV.u4(p, x),
+        key: (p, k) => put64(p, k[0], k[1]),
+        keyed(p, k) {
+          const s = seg8(p, 0),
+            o = p - s.b;
+          return s.d.getUint32(o, true) === k[0] && s.d.getUint32(o + 4, true) === k[1];
+        },
+        xor(to, from, pos) {
+          const s = seg8(from, 0),
+            o = from - s.b;
+          put64(to, (s.d.getUint32(o, true) ^ lo32(pos)) >>> 0, (s.d.getUint32(o + 4, true) ^ hi32(pos)) >>> 0);
+        },
+        reveal(p) {
+          const s = seg8(p, 0),
+            o = p - s.b;
+          return (
+            ((s.d.getUint32(o + 4, true) ^ hi32(p)) | 0) * 4294967296 + ((s.d.getUint32(o, true) ^ lo32(p)) >>> 0)
+          );
+        },
+        copy: (d, s, n) => putBytes(d, getBytes(s, n)),
+        clear: (p, n) => zero(p, n),
+        sbrk(n) {
+          const old = HEAP.b + heapTop;
+          if (!n) return old;
+          if (heapTop + n > 256 << 20 || heapTop + n < 0) return 0;
+          heapTop += n;
+          grow(HEAP, heapTop);
+          HEAP.e = HEAP.b + heapTop;
+          if (n < 0) {
+            /* these pages went back to the system */
+            HEAP.k.fill(0, heapTop, heapTop - n);
+            for (const b of freed) if (b.p + b.n > HEAP.e && b.p < old) forget(b);
+          }
+          return old;
+        },
+        mmap: (n) => (n > 128 << 20 ? 0 : pages(n)),
+        munmap(p) {
+          const o = p - MAP.b,
+            n = maps.get(p);
+          if (!n) return;
+          maps.delete(p);
+          MAP.k.fill(4, o, o + n);
+        },
+        die(text) {
+          const f = new Fault("SIGABRT", text);
+          f.heap = true;
+          throw f;
+        },
+      },
+      maps = new Map();
+    let mapTop = 0;
+    /* n bytes from the system, with a free page behind them */
+    const pages = (n) => {
+      const o = mapTop;
+      mapTop += n + 4096;
+      grow(MAP, mapTop);
+      MAP.u.fill(0, o, o + n);
+      MAP.sh.fill(1, o, o + n);
+      maps.set(MAP.b + o, n);
+      return MAP.b + o;
+    };
+    const forget = (b) => {
+      b.st = 2;
+      freed.delete(b);
+    };
+    const PT = ptmalloc(MEM);
+    /* p: the pointer that the program gave to free or realloc */
+    const heapDo = (f, p) => {
+      quiet++;
+      try {
+        return f();
+      } catch (e) {
+        if (!(e instanceof Fault)) throw e;
+        if (!e.heap) {
+          e.sig = "SIGSEGV";
+          e.message =
+            p && !blockAt(p)
+              ? `${hex(p)} was given to free() or realloc(), but malloc never returned it.`
+              : "malloc followed a pointer in its own lists that leads nowhere. Something wrote over a free block, or over the header of a block.";
+          throw e;
+        }
+        const b = p && blockAt(p),
+          old = p && blocks.findLast((b) => b.p === p && b.st);
+        e.message +=
+          ". " +
+          (!p
+            ? "Something wrote over a free block, or over the header of a block."
+            : liveBlk.has(p)
+              ? "Something wrote over the header of this block, or of the one after it."
+              : old
+                ? "This pointer was already freed."
+                : b
+                  ? `This pointer is ${nb(p - b.p)} past the start of a block. free needs the pointer that malloc returned.`
+                  : "This pointer did not come from malloc.");
+        throw e;
+      } finally {
         quiet--;
       }
-      for (const b of blocks) if (b.st === 1 && b.p === p) b.st = 2;
+    };
+    const blockAt = (p) => blocks.findLast((b) => b.st === 0 && p >= b.p && p < b.p + Math.max(1, b.n));
+    /* The program now owns n bytes at p. The first `kept` of them have a value already. */
+    function own(p, n, kept = 0) {
+      const s = p >= HEAP.b && p < HEAP.e ? HEAP : p >= MAP.b && p < MAP.e ? MAP : null;
+      if (!s) {
+        const h = locate(p);
+        note(
+          `malloc returned ${hex(p)}, which is ${h ? h.nm : "not heap memory"}. The list of free blocks holds this address, so something wrote over a free block.`,
+          "astray",
+        );
+        return p;
+      }
+      const o = p - s.b,
+        end = Math.min(o + n, s.n);
+      for (const b of freed) if (b.p < p + Math.max(n, 1) && p < b.p + Math.max(b.n, 1)) forget(b);
+      const twice = s.k.subarray(o, end).includes(1) && blocks.find((b) => !b.st && b.p < p + n && p < b.p + b.n);
+      if (twice) {
+        note(
+          `malloc returned ${hex(p)}, and a block of ${nb(twice.n)} at ${hex(twice.p)} still uses that memory. The two now share it.`,
+          "twice",
+        );
+        if (twice.p === p) twice.st = 2;
+      } else s.sh.fill(0, Math.min(o + kept, end), end);
+      let sz = 0;
+      quiet++;
+      try {
+        sz = PT.usable(p) + 8;
+      } finally {
+        quiet--;
+      }
+      if (!(sz >= n && o + sz - 8 <= s.n)) sz = n + 8;
+      s.k.fill(0, end, o + sz - 8);
+      s.k.fill(1, o, end);
+      dirty(s, o, Math.max(1, sz - 8));
       const b = { id: blocks.length, p, n, st: 0, sz };
+      if (s === MAP) b.pages = true;
       blocks.push(b);
       liveBlk.set(p, b);
-      quiet++;
-      undef(p, n);
-      quiet--;
-      const o = p - HEAP.b;
-      HEAP.k.fill(0, o, o + sz - 8);
-      HEAP.k.fill(1, o, o + n);
       return p;
+    }
+    const nomem = () => {
+        SV.i4(errnoP, 12);
+        return 0;
+      },
+      malloc = (n) => {
+        const p = heapDo(() => PT.malloc(n));
+        return p ? own(p, n) : nomem();
+      },
+      calloc = (n) => {
+        const p = heapDo(() => PT.calloc(n));
+        if (!p) return nomem();
+        own(p, n);
+        quiet++;
+        zero(p, n);
+        quiet--;
+        return p;
+      },
+      aligned8 = (a, n) => {
+        const p = heapDo(() => PT.aligned(a, n));
+        return p ? own(p, n) : nomem();
+      };
+    function bury(b) {
+      const s = b.pages ? MAP : HEAP,
+        o = b.p - s.b;
+      liveBlk.delete(b.p);
+      b.st = 1;
+      freed.add(b);
+      if (b.p < s.e) s.k.fill(4, o, Math.min(o + b.n, s.n));
+      if (b.p + b.n > s.e) forget(b);
     }
     function free(p) {
       if (!p) return;
-      const b = liveBlk.get(p);
-      if (!b)
-        throw new Fault(
-          "SIGABRT",
-          blocks.some((b) => b.p === p && b.st === 1 && !b.map)
-            ? "free(): double free detected. This pointer was already freed."
-            : "free(): invalid pointer. It did not come from malloc, or it was moved.",
-        );
-      liveBlk.delete(p);
-      b.st = 1;
-      const bin = bins.get(b.sz) || [];
-      bins.set(b.sz, bin);
-      quiet++;
-      {
-        SV.p(p, Number(BigInt(Math.floor(p / 4096)) ^ BigInt(bin.at(-1) || 0)));
-        SV.u8(p + 8, 0x9d3f1c55a7e2b461n);
-      }
-      quiet--;
-      HEAP.k.fill(4, p - HEAP.b, p - HEAP.b + b.n);
-      bin.push(p);
+      const b = liveBlk.get(p),
+        again = !b && blocks.findLast((b) => b.p === p && b.st);
+      heapDo(() => PT.free(p), p);
+      if (b) return bury(b);
+      note(
+        again
+          ? "This block was already freed, and free did not notice. It is now in the list of free blocks twice, so malloc will return the same address two times."
+          : `free accepted ${hex(p)}, which malloc never returned, because what stands in front of it looks like the size of a block. malloc will return this address.`,
+        "again",
+      );
     }
     function realloc(p, n) {
       if (!p) return malloc(n);
@@ -1475,21 +2608,28 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         free(p);
         return 0;
       }
-      const b = liveBlk.get(p);
-      if (!b) throw new Fault("SIGABRT", "realloc(): invalid pointer. It is not a live heap block.");
-      if (n + 8 <= b.sz) {
-        const o = p - HEAP.b;
-        HEAP.k.fill(1, o, o + n);
-        HEAP.k.fill(0, o + n, o + b.sz - 8);
-        if (n > b.n) undef(p + b.n, n - b.n);
-        b.n = n;
-        return p;
+      const b = liveBlk.get(p),
+        q = heapDo(() => PT.realloc(p, n), p);
+      if (!q) return nomem();
+      if (!b) return own(q, n, n);
+      const had = b.n;
+      if (q !== p) {
+        bury(b);
+        return own(q, n, Math.min(n, had));
       }
-      const q = malloc(n);
-      if (!q) return 0;
-      putBytes(q, getBytes(p, Math.min(n, b.n)));
-      free(p);
-      return q;
+      /* the same block, longer or shorter */
+      const s = b.pages ? MAP : HEAP,
+        o = p - s.b;
+      for (const f of freed) if (f.p < p + n && p < f.p + Math.max(f.n, 1)) forget(f);
+      b.n = n;
+      quiet++;
+      b.sz = PT.usable(p) + 8;
+      quiet--;
+      s.k.fill(0, o + n, o + b.sz - 8);
+      s.k.fill(1, o, o + n);
+      if (n > had) s.sh.fill(0, o + had, o + n);
+      dirty(s, o, b.sz - 8);
+      return p;
     }
 
     /* ----- output, input ----- */
@@ -1607,10 +2747,44 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (t.k === "arr" && t.s === undefined) return arr(fix(t.t), t.vn ? (cur0.vn.get(t.vn) ?? 0) : alen(t));
       return t;
     };
-    let cur0 = null;
+    let cur0 = null,
+      heapClk = -1;
+    /* the chunk walk and free lists for the Chunks view, deduped against the last one */
+    /* The chunk walk, deduped cheaply: a chunk that has not changed keeps the exact array from last time, so equal views share memory and the
+       whole view is reused by reference when nothing moved. No JSON here: this runs on every step that touches the heap. */
+    const heapSnap = () => {
+      let v;
+      quiet++;
+      try {
+        v = PT.view(HEAP.b, HEAP.b + heapTop, [...liveBlk.values()].filter((b) => b.pages).map((b) => b.p));
+      } catch {
+        v = null;
+      } finally {
+        quiet--;
+      }
+      if (!v || !v.chunks.length) return null;
+      if (v.chunks.length > 4000) v.chunks.length = 4000;
+      const old = lastHV,
+        oc = old ? old.chunks : EMPTY;
+      let same = old && oc.length === v.chunks.length;
+      for (let i = 0; i < v.chunks.length; i++) {
+        const a = v.chunks[i],
+          b = oc[i];
+        if (b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3]) v.chunks[i] = b;
+        else same = false;
+      }
+      const lj = JSON.stringify(v.lists);
+      if (old && old.lj === lj) v.lists = old.lists;
+      else v.lj = lj;
+      if (same && v.lists === old.lists) return old;
+      if (old && !("lj" in v)) v.lj = lj;
+      traceCost += 60 + v.chunks.length * 6;
+      return v;
+    };
     const EMPTY = [];
     let lastH = EMPTY,
-      lastG = EMPTY;
+      lastG = EMPTY,
+      lastHV = null;
     const keep = (box, t) => {
       const o = box.t;
       if (o && o.length === t.length && o.every((x, i) => x === t[i])) return o;
@@ -1674,6 +2848,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         ),
       );
       const st = { l: line, f: fr, g: lastG, h: lastH, o: outN, e };
+      if (heapTop) {
+        let v = heapClk === clk ? lastHV : (lastHV = heapSnap());
+        heapClk = clk;
+        if (v) st.hv = v;
+      }
       if (pending.length) {
         st.n = pending;
         pending = [];
@@ -1772,11 +2951,27 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return a.u ? a : b.u ? b : a;
     }
     /* signed overflow: undefined in C, though it usually wraps around */
-    const tooBig = (type, v, r) =>
+    const tooBig = (type, v, r) => {
+      if (!cur && i < toks.length - 1)
+        return warn(
+          `this does not fit in ${type === "int" ? "an int" : "a long"}. The result is ${r} here, and undefined in C`,
+          toks[i - 1],
+        );
       note(
         `The result, ${typeof v === "number" && Math.abs(v) > 2 ** 53 ? v.toExponential(3) : v}, does not fit in ${type === "int" ? "an int" : "a long"}. It became ${r} here, but in C the result is undefined.`,
         "big",
       );
+    };
+    /* a shift by as many bits as the value has, by more, or by a negative number: what an x86 processor does */
+    const far = (y, bits) => {
+      const n = BigInt(y) & BigInt(bits - 1);
+      if (y >= 0 && y < bits) return n;
+      note(
+        `A ${bits}-bit value was shifted by ${y}, which C does not define. This processor only looks at the low ${bits === 64 ? 6 : 5} bits of the count, so it shifted by ${n}.`,
+        "shift",
+      );
+      return n;
+    };
     const fpe = () => {
       throw new Fault("SIGFPE", "Division by zero.");
     };
@@ -1825,15 +3020,16 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const t = promote(a),
           A = conv(a, t);
         let f;
-        if (t.s === 8)
+        if (t.s === 8) {
+          const n = (y) => (y >= 0 && y < 64 ? BigInt(y) : far(y, 64));
           f =
             o === "<<"
               ? t.u
-                ? (x, y) => BigInt.asUintN(64, x << (BigInt(y) & 63n))
-                : (x, y) => BigInt.asIntN(64, x << (BigInt(y) & 63n))
-              : (x, y) => x >> (BigInt(y) & 63n);
-        else {
-          const n = (y) => (typeof y === "bigint" ? Number(y & 31n) : y);
+                ? (x, y) => BigInt.asUintN(64, x << n(y))
+                : (x, y) => BigInt.asIntN(64, x << n(y))
+              : (x, y) => x >> n(y);
+        } else {
+          const n = (y) => (typeof y === "number" && y >= 0 && y < 32 ? y : Number(far(y, 32)));
           f =
             o === "<<"
               ? t.u
@@ -2049,6 +3245,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           if (is(")")) d--;
           if (tk().k === "eof") need(")");
           if (/^(__)?packed(__)?$/.test(tk().s)) o.packed = true;
+          if (/^(__)?noreturn(__)?$/.test(tk().s)) o.never = true;
           if (/^(__)?aligned(__)?$/.test(tk().s)) {
             if (pk().s === "(") {
               i += 2;
@@ -2081,6 +3278,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     const constBig = (tok) => {
       const e = rval(cond());
       if (!e.c || !isInt(e.t)) throw new CErr("case label is not an integer constant", tok);
+      if (e.o === "||" || e.o === "&&")
+        hint(`this case is ${e.v()}, the answer of '${e.o}'. Give each value a case of its own: case 1: case 2:`, tok);
       return BigInt(e.v());
     };
     function specs() {
@@ -2100,8 +3299,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         if (/^(typedef|static|extern|register|auto|_Thread_local)$/.test(s)) {
           if (r.st !== "static" && r.st !== "typedef") r.st = s;
           i++;
-        } else if (/^(inline|_Noreturn|volatile|restrict|_Atomic)$/.test(s)) i++;
-        else if (s === "const") {
+        } else if (/^(inline|_Noreturn|volatile|restrict|_Atomic)$/.test(s)) {
+          if (s === "_Noreturn") r.never = true;
+          if (s === "volatile") r.vola = true;
+          i++;
+        } else if (s === "const") {
           cst = true;
           i++;
         } else if (s === "__attribute__") attr(r);
@@ -2434,6 +3636,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             ps.push(p);
             if (d.n) {
               p.sym = { k: "var", n: d.n, t: q, off: 0, kind: "arg", l: d.tok.l };
+              if (vt.k === "arr") p.sym.was = vt;
               scopes.at(-1).set(d.n, p.sym);
             }
           } while (acc(","));
@@ -2490,19 +3693,32 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     };
     const local = (s) => () => FP - s.off;
     function rval(n) {
-      if (n.t.k === "arr") return { t: ptr(n.t.t), v: n.a || n.v, c: n.sc };
+      if (n.t.k === "arr") return { t: ptr(n.t.t), v: n.a || n.v, c: n.sc, loc: n.root, reg: n.area, nm: n.path };
       if (n.t.k === "func") return { t: ptr(n.t), v: n.v, fnsym: n.fnsym };
       if (n.bf?.pt) {
         const c = conv(n.t, n.bf.pt);
         return { t: n.bf.pt, v: c ? () => c(n.v()) : n.v, lv: true };
       }
-      if ((n.a && !n.bf && !n.c) || n.bf) return { t: n.t, v: n.v, lv: true, nm: n.path || n.nm };
+      if ((n.a && !n.bf && !n.c) || n.bf)
+        return {
+          t: n.t,
+          v: n.v,
+          lv: true,
+          nm: n.path || n.nm,
+          reg: n.pure && n.t.k === "ptr" && !n.bf ? () => aim((n.ua || n.a)()) : undefined,
+        };
       return n;
     }
     function cast(n, t, tok) {
       n = rval(n);
       const f = conv(n.t, t, tok);
       const r = f ? { t, v: () => f(n.v()), c: n.c } : { t, v: n.v, c: n.c };
+      if (n.loc) r.loc = n.loc;
+      if (n.reg && t.k === "ptr") {
+        r.reg = n.reg;
+        r.nm = n.nm;
+      }
+      if (n.mem) r.mem = n.mem;
       if (n.c && !isAgg(t)) {
         const v = r.v();
         r.v = () => v;
@@ -2518,8 +3734,41 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         warn(`${what} to '${tname(t)}' from '${tname(f)}' makes integer from pointer without a cast`, tok);
       else if (t.k === "ptr" && f.k === "ptr" && t.t.k !== "void" && f.t.k !== "void" && !same(t.t, f.t))
         warn(`${what} to '${tname(t)}' from incompatible pointer type '${tname(f)}'`, tok);
-      return cast(n, t, tok);
+      if (n.c && isInt(t) && isNum(f)) fits(n, t, tok);
+      return cast(isFlt(t) ? whole(n, tok) : n, t, tok);
     }
+    /* a constant that changes when it is stored in type t */
+    const fits = (n, t, tok) => {
+      if (t.k === "bool" || t.k === "enum" || n.lit?.[0] === "'" || (isInt(n.t) && n.t.s <= t.s && !n.lit)) return;
+      const v = n.v(),
+        bits = BigInt(t.s * 8),
+        lo = t.u ? 0n : -(1n << (bits - 1n)),
+        hi = (1n << (t.u ? bits : bits - 1n)) - 1n,
+        x = isFlt(n.t) ? (isFinite(v) ? BigInt(Math.trunc(v)) : null) : BigInt(v),
+        cut = isFlt(n.t) && !Number.isInteger(v);
+      /* 0xff in a char is meant as eight bits, and so is -1 in an unsigned variable */
+      const over =
+        x === null || x < -(1n << (bits - 1n)) || x >= 1n << bits || (x > hi && t.s === 4 && /^\d+$/.test(n.lit || ""));
+      if (over) hint(`${v} does not fit in ${an(t)} (${lo} to ${hi}), so it becomes ${conv(n.t, t)?.(v) ?? v}`, tok);
+      else if (cut) hint(`${v} becomes ${x}: ${an(t)} holds whole numbers only`, tok);
+    };
+    const an = (t) => {
+      const s = tname(t).replace(/\bconst /, "");
+      return (/^[aeiou]/.test(s) ? "an " : "a ") + s;
+    };
+    /* An integer division whose result becomes a floating number: the fraction is already gone. part: its operands, if they are constants. */
+    const whole = (n, tok) => {
+      if (n.part)
+        hint(
+          `${n.part[0]} / ${n.part[1]} divides whole numbers, so it gives ${n.part[2]} and the fraction is lost. Write ${n.part[0]}.0 / ${n.part[1]}`,
+          tok,
+        );
+      return n.vd && !n.c ? { ...n, v: n.vd } : n;
+    };
+    /* advice about code that is legal but rarely what was meant: not for code from the headers */
+    const hint = (m, t) => {
+      if (!t?.sys && !unread) warn(m, t);
+    };
     const fold = (n) => {
       if (n.c) {
         const v = n.v();
@@ -2532,29 +3781,142 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       r = rval(r);
       if (CMP[o] && [l, r].some(literal) && !(l.c && r.c && l.t.k !== r.t.k))
         warn("this compares two addresses, not two texts. Use strcmp(a, b) == 0 to compare the text", tok);
-      const [t, f] = op(o, l.t, r.t, tok),
-        a = l.v,
-        b = r.v;
-      return fold({ t, v: () => f(a(), b()), c: l.c && r.c && !(/[/%]/.test(o) && !r.v()) });
+      const [t, f] = op(o, l.t, r.t, tok);
+      if (isFlt(l.t) && isInt(r.t)) r = whole(r, tok);
+      else if (isFlt(r.t) && isInt(l.t)) l = whole(l, tok);
+      const a = l.v,
+        b = r.v,
+        n = { t, v: () => f(a(), b()), c: l.c && r.c && !(/[/%]/.test(o) && !r.v()) };
+      if (t.k === "ptr") {
+        n.loc = l.loc || r.loc;
+        n.reg = l.reg || r.reg;
+        n.nm = l.nm || r.nm;
+      }
+      if (o === "*" && (l.szof || r.szof)) n.szof = l.szof || r.szof;
+      if (n.c) {
+        fold(n);
+        if (o === "/" && isInt(t)) {
+          const x = l.v(),
+            y = r.v();
+          if (BigInt(x) % BigInt(y)) n.part = [x, y, n.v()];
+        } else if (isInt(t) && /^[-+*]$/.test(o)) n.part = l.part || r.part;
+        return n;
+      }
+      if (isInt(t) && isInt(l.t)) {
+        if (o === "/")
+          n.vd = () => {
+            const x = a(),
+              y = b(),
+              z = f(x, y);
+            if (Number(x) % Number(y))
+              note(
+                `${x} / ${y} divides whole numbers, so it gives ${z} and the fraction is lost. To keep it, make one of them a double, as in (double)a / b.`,
+                "div",
+              );
+            return z;
+          };
+        else if (/^[-+*]$/.test(o) && (l.vd || r.vd)) {
+          const p = l.vd || a,
+            q = r.vd || b;
+          n.vd = () => f(p(), q());
+        } else if (/^[<>]=?$/.test(o) && usual(l.t, r.t).u) {
+          /* one side is signed: a negative value there turns into a huge one */
+          const u = usual(l.t, r.t),
+            side = promote(l.t).u ? (promote(r.t).u ? 0 : 2) : 1,
+            below = l.o === "-" && l.t.u ? 1 : r.o === "-" && r.t.u ? 2 : 0; // strlen(s) - 5
+          const signed = side && !(side === 1 ? l : r).c;
+          if (signed || below)
+            n.v = () => {
+              const x = a(),
+                y = b(),
+                z = f(x, y),
+                s = side === 1 ? x : y,
+                d = below === 1 ? x : y;
+              if (below && Number(d) >= 2 ** (u.s * 8 - 1))
+                note(
+                  `The subtraction here went below zero. Its type is unsigned, which has no negative numbers, so the result is ${d}.`,
+                  "below",
+                );
+              else if (signed && s < 0 && CMP[o](Number(x), Number(y)) !== z)
+                note(
+                  `${s} is compared with an unsigned number here, so C turns it into ${u.s === 8 ? BigInt.asUintN(64, BigInt(s)) : s >>> 0} first. That is why the answer is ${z ? "yes" : "no"}.`,
+                  "sign",
+                );
+              return z;
+            };
+        }
+      } else if (
+        (o === "==" || o === "!=") &&
+        isFlt(usual(l.t, r.t)) &&
+        (l.c || r.c || (o === "==" && (l.sum || r.sum)))
+      ) {
+        const f4 = [l.t, r.t].filter((t) => isFlt(t) && t.s === 4).length,
+          mix = f4 === 1 && isFlt(l.t) && isFlt(r.t),
+          eps = f4 ? 1e-6 : 1e-12;
+        n.v = () => {
+          const x = Number(a()),
+            y = Number(b());
+          if (x === y) return o === "==" ? 1 : 0;
+          if (Math.abs(x - y) <= eps * Math.max(Math.abs(x), Math.abs(y)))
+            note(
+              `${digits(x, y)} are almost the same, but not equal, so ${o} says ${o === "==" ? "no" : "yes"}. ${mix ? "A float keeps about 7 digits and a double about 16. Use the same type on both sides, as in 0.1f." : "Most fractions have no exact double. Check that the difference is small instead: fabs(a - b) < 1e-9."}`,
+              "feq",
+            );
+          return o === "==" ? 0 : 1;
+        };
+      }
+      if (isFlt(t)) n.sum = true;
+      return n;
     }
+    /* two floating numbers with as many digits as it takes to tell them apart */
+    const digits = (x, y) => {
+      for (let k = 6; k < 17; k++)
+        if (x.toPrecision(k) !== y.toPrecision(k)) return `${x.toPrecision(k)} and ${y.toPrecision(k)}`;
+      return `${x.toPrecision(17)} and ${y.toPrecision(17)}`;
+    };
     /* true for a string literal such as "abc" */
     const literal = (e) => {
       if (!e.c || e.t.k !== "ptr" || e.t.t.s !== 1) return false;
       const p = e.v();
       return p >= RO.b && p < RO.e;
     };
-    const drop = (e) => {
+    /* An expression whose value nobody uses. was: how many calls and changes there were before it, to see if it does anything at all. */
+    let acts = 0;
+    const volatile = /\bvolatile\b/.test(source); // reading something volatile is an effect
+    const drop = (e, was, tok, first) => {
       if (e.ctx) e.ctx.used = false;
+      if (was === undefined || e.t.k === "void" || unread || (e.a && volatile)) return e;
+      const at = e.at || tok;
+      if (acts > was) {
+        if (e.star && !e.at)
+          hint(
+            `this reads what the pointer points to and throws it away. To change the value itself write (*p)++ with parentheses`,
+            tok,
+          );
+      } else if (e.fnsym || e.bi) hint(`this names a function without calling it. Add parentheses: ${tok.s}()`, tok);
+      else
+        hint(
+          e.o === "=="
+            ? "this compares and throws the answer away. To store a value write = instead of =="
+            : first
+              ? "the comma throws away what stands before it"
+              : "this line has no effect: its value is not stored or used anywhere",
+          at,
+        );
       return e;
     };
     function expr() {
       const from = ops.length;
-      let e = asg();
+      let was = acts,
+        t0 = tk(),
+        e = asg();
       while (is(",")) {
-        i++;
+        const at = toks[i++];
         seal(from);
-        const l = drop(e),
-          r = rval(asg());
+        const l = drop(e, was, at, true);
+        was = acts;
+        t0 = tk();
+        const r = rval(asg());
         e = {
           t: r.t,
           v: () => {
@@ -2617,6 +3979,16 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         tok = tk();
       if (tok.k !== "p" || !/^(=|[-+*\/%&|^]=|<<=|>>=)$/.test(tok.s)) return l;
       i++;
+      acts++;
+      if (tok.s === "=" && !tk().sp && tk().k === "p" && tk().l === tok.l && !tok.h) {
+        /* x =+ 1 */
+        const o = tk().s;
+        if (o === "+" || (/^[-*&!]$/.test(o) && tok.sp && pk().sp))
+          hint(
+            `C has no '=${o}'. This stores ${o}${pk().s} in the variable${/[-+*&]/.test(o) ? `. The other way round, ${o}=, changes the value it has` : ". To compare write !="}`,
+            tok,
+          );
+      }
       lval(l, tok, "left operand of assignment");
       ro(l, tok);
       if (l.who) ops.length = from; // the variable on the left is not read here
@@ -2631,16 +4003,27 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         a = l.a;
       if (tok.s === "=") {
         if (l.u) l.u.use = null;
-        const r = assignable(asg(), l.t, tok).v;
+        const r0 = asg(),
+          { v: r, reg } = assignable(r0, l.t, tok);
+        owns(l.t, l.path, r0, tok);
         settle();
         if (l.sym) fn?.ev.push({ def: l.sym });
         return {
           t: l.t,
           asn: true,
-          v: () => {
-            const x = r();
-            return st(a(), x);
-          },
+          v:
+            l.t.k === "ptr"
+              ? () => {
+                  const x = r(),
+                    from = reg && reg(),
+                    p = a();
+                  took(p, x, from);
+                  return st(p, x);
+                }
+              : () => {
+                  const x = r();
+                  return st(a(), x);
+                },
         };
       }
       const r = rval(asg());
@@ -2649,14 +4032,17 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       const [t, f] = op(tok.s.slice(0, -1), l.t, r.t, tok),
         c = conv(t, l.t, tok),
         g = l.bf ? l.bf.get : load(l.t),
+        isPtr = l.t.k === "ptr",
         rv = r.v;
       return {
         t: l.t,
         v: () => {
           const y = rv(),
             p = a();
-          let x = f(g(p), y);
+          const old = g(p);
+          let x = f(old, y);
           if (c) x = c(x);
+          if (isPtr) moved(p, old, x);
           return st(p, x);
         },
       };
@@ -2684,8 +4070,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       }
       const x = a.v,
         y = b.v,
-        z = q.v;
-      return fold({ t, v: () => (z() ? x() : y()), c: q.c && a.c && b.c });
+        z = q.v,
+        gone = q.c ? (z() ? a : b).gone : a.gone && b.gone;
+      return fold({ t, v: () => (z() ? x() : y()), c: q.c && a.c && b.c, gone, may: a.loc || b.loc || a.may || b.may });
     }
     const PR = [
       ["||"],
@@ -2715,12 +4102,93 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           if (!isScalar(a.t) || !isScalar(b.t)) throw new CErr(`invalid operands to binary ${tok.s}`, tok);
           const x = a.v,
             y = b.v;
+          alone(l, r, tok);
           l = { t: T.int, v: p ? () => (x() && y() ? 1 : 0) : () => (x() || y() ? 1 : 0), c: a.c && b.c };
-        } else l = binary(tok.s, l, r, tok);
+        } else {
+          advise(tok.s, l, r, tok);
+          l = binary(tok.s, l, r, tok);
+        }
+        l.o = tok.s;
+        l.at = tok;
       }
       return l;
     }
+    /* c == 'a' || 'b' */
+    const alone = (l, r, tok) => {
+      if (!/^[=!]=$/.test(l.o || "") || !r.lit || tok.h || (/^\d/.test(r.lit) && r.v() <= 1)) return;
+      hint(
+        `${r.lit} is not compared with anything here, so on its own it counts as ${r.v() ? "true" : "false"}. Write the whole comparison again after ${tok.s}`,
+        tok,
+      );
+    };
+    /* What gcc -Wall -Wextra says about operators that do not group the way they look, and a few more. l and r are the operands as they
+       were written: .o is the operator of one without parentheses around it. */
+    const advise = (o, l, r, tok) => {
+      if (tok.sys || unread) return;
+      if (/^[&|^]$/.test(o) && !CMP[l.o] !== !CMP[r.o]) {
+        const c = (CMP[l.o] ? l : r).o;
+        return hint(`C does the '${c}' before the '${o}' here. Put parentheses around the part with '${o}'`, tok);
+      }
+      if (o === "^" && !tok.h) {
+        const a = l.lit,
+          b = r.lit;
+        if (/^\d+$/.test(b || "") && (/^(2|10)$/.test(a || "") || (b === "2" && !l.c && isInt(l.t) && !l.t.u)))
+          hint(
+            `'^' is XOR in C, not a power${a ? `: ${a}^${b} is ${a ^ b}. Use pow(${a}, ${b})${a === "2" ? `, or 1 << ${b}` : ""}` : ". For a square write x * x"}`,
+            tok,
+          );
+      }
+      if ((o === "<<" || o === ">>") && r.c && isInt(l.t) && isInt(r.t)) {
+        const n = Number(r.v()),
+          bits = promote(l.t).s * 8;
+        if (Math.abs(n) < 1e4 && (n < 0 || n >= bits))
+          hint(
+            `shifting ${an(promote(l.t))} by ${n} is undefined: it has ${bits} bits. A long constant is written 1L`,
+            tok,
+          );
+      }
+      if (!CMP[o]) return;
+      const bit = (e) =>
+        CMP[e.o] || e.t.k === "bool" || e.not || (e.c && isInt(e.t) && (Number(e.v()) === 0 || Number(e.v()) === 1));
+      if (l.not && !bit(r) && !l.c)
+        return hint(`the '!' only applies to the left side here. Write a != b, or !(a ${o} b)`, tok);
+      if (CMP[l.o] && !bit(r))
+        return hint(
+          `this compares the answer of the first comparison, 0 or 1, with the last value. Write both: a ${l.o} b && b ${o} c`,
+          tok,
+        );
+      if (tok.h || !l.c === !r.c) return;
+      const e = l.c ? r : l,
+        k = l.c ? l : r,
+        t = e.t;
+      if (!isInt(t) || !isInt(k.t) || e.bf || t.k === "enum" || (t.s >= 4 && !t.u)) return;
+      if (l.c) o = { "<": ">", ">": "<", "<=": ">=", ">=": "<=" }[o] || o;
+      const v = Number(k.v()),
+        lo = t.k === "bool" || t.u ? 0 : -(2 ** (t.s * 8 - 1)),
+        hi = t.k === "bool" ? 1 : 2 ** (t.s * 8 - (t.u ? 0 : 1)) - 1;
+      if (t.s >= 4 && v !== 0) return;
+      const never = { "<": v <= lo, "<=": v < lo, ">": v >= hi, ">=": v > hi, "==": v < lo || v > hi, "!=": false }[o],
+        always = { "<": v > hi, "<=": v >= hi, ">": v < lo, ">=": v <= lo, "!=": v < lo || v > hi, "==": false }[o];
+      if (never || always)
+        hint(
+          t.u && v === 0
+            ? `an unsigned value is never negative, so this is always ${always ? "true" : "false"}`
+            : `${an(t)} only holds ${lo} to ${hi}, so this is always ${always ? "true" : "false"}${v === -1 && t.s === 1 ? ". A variable that is compared with EOF must be an int" : ""}`,
+          tok,
+        );
+    };
+    /* struct node *n = malloc(sizeof(n)); */
+    const owns = (t, name, r, tok) => {
+      if (!name || !r.mem || t.k !== "ptr" || t.t.s === 8) return;
+      const z = r.mem.find((a) => a.szof === name);
+      if (z)
+        hint(
+          `sizeof(${name}) is the size of the pointer, 8 bytes, not of what it points to. Write sizeof(*${name})`,
+          tok,
+        );
+    };
     function incdec(l, o, post, tok) {
+      acts++;
       lval(l, tok, o === "+" ? "increment operand" : "decrement operand");
       ro(l, tok);
       if (l.who) ops.push({ s: l.who, w: true, open: true });
@@ -2729,14 +4197,19 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         c = conv(t, l.t),
         st = store(l),
         g = l.bf ? l.bf.get : load(l.t),
-        a = l.a;
+        a = l.a,
+        isPtr = l.t.k === "ptr";
       return {
         t: l.t,
+        nm: l.path,
+        post,
+        reg: isPtr && l.pure ? () => aim((l.ua || a)()) : undefined,
         v: () => {
           const p = a(),
             x = g(p);
           let y = f(x, 1);
           if (c) y = c(y);
+          if (isPtr) moved(p, x, y);
           y = st(p, y);
           return post ? x : y;
         },
@@ -2772,16 +4245,22 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           lval(e, tok, "unary '&' operand");
           if (e.sym) e.sym.addr = true;
           if (e.bf) throw new CErr("cannot take address of bit-field", tok);
-          return { t: ptr(e.t), v: e.ua || e.a, c: e.sc };
+          return { t: ptr(e.t), v: e.ua || e.a, c: e.sc, loc: e.root, reg: e.area, nm: e.path };
         }
         if (s === "*") {
           i++;
-          const e = rval(unary());
+          const was = acts,
+            e = rval(unary());
           if (e.t.k !== "ptr") throw new CErr(`invalid type argument of unary '*' (have '${tname(e.t)}')`, tok);
           if (e.t.t.k === "func") return { t: e.t.t, v: e.v, a: e.v, fnsym: e.fnsym };
           if (e.t.t.k === "void") throw new CErr("dereferencing a 'void *' pointer", tok);
           if (isAgg(e.t.t) && !e.t.t.f) throw new CErr(`invalid use of incomplete type '${tname(e.t.t)}'`, tok);
-          return lvn(e.t.t, e.v);
+          return lvn(e.t.t, guard(e, 0, e.t.t, e.post ? "*p++" : "*"), {
+            star: true,
+            ua: e.v,
+            area: e.reg,
+            pure: acts === was,
+          });
         }
         if (s === "-" || s === "+" || s === "~") {
           i++;
@@ -2804,7 +4283,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           i++;
           const e = rval(unary());
           if (!isScalar(e.t)) throw new CErr("wrong type argument to unary '!'", tok);
-          return fold({ t: T.int, v: () => (e.v() ? 0 : 1), c: e.c });
+          return fold({ t: T.int, v: () => (e.v() ? 0 : 1), c: e.c, not: !e.not });
         }
         if (s === "(" && isType(pk())) {
           i++;
@@ -2817,19 +4296,26 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           if (isAgg(t) || (isAgg(rval(e).t) && t.k !== "void"))
             throw new CErr("conversion to or from non-scalar type requested", tok);
           if (t.k === "void") return (drop(e), { t: T.void, v: () => (e.v(), 0) });
-          return cast(e, t, tok);
+          return cast(isFlt(t) && isInt(e.t) ? whole(e, tok) : e, t, tok);
         }
       } else if (s === "sizeof" || s === "_Alignof") {
         i++;
-        let t;
+        let t, szof;
         if (is("(") && isType(pk())) {
           i++;
           t = typeName();
           need(")");
           if (is("{")) t = postfix(compound(t, tok)).t;
         } else {
-          const e = idle(unary);
+          const from = i,
+            e = idle(unary);
           t = e.t;
+          if (t.k === "ptr") szof = words(from, i);
+          if (e.sym?.was)
+            hint(
+              `'${e.sym.n}' is a pointer inside this function, not the array, so sizeof gives 8. Pass the number of elements as another argument`,
+              tok,
+            );
           if (e.bf) throw new CErr("'sizeof' applied to a bit-field", tok);
         }
         if (s === "_Alignof") return { t: T.ulong, v: () => BigInt(t.al), c: true };
@@ -2844,11 +4330,35 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             },
           };
         const n = BigInt(f());
-        return { t: T.ulong, v: () => n, c: true };
+        return { t: T.ulong, v: () => n, c: true, szof };
       }
-      const from = ops.length;
-      return postfix(primary(), from);
+      const from = ops.length,
+        was = acts;
+      return postfix(primary(), from, was);
     }
+    /* The address that the pointer e gives, plus o. If it is known what e points into, the address has to lie in there. */
+    const guard = (e, o, t, kind) => {
+      const { v, reg, nm } = e;
+      if (!reg || e.c) return o ? () => padd(v(), o) : v;
+      const z = isScalar(t) ? t.s : 1; // of an array or struct only the start: what is used of it is checked by itself
+      return () => {
+        const p = o ? padd(v(), o) : v(),
+          r = reg();
+        if (r && (p < r.lo || p + z > r.hi)) strayed(r, p, t.s, kind, nm);
+        return p;
+      };
+    };
+    /* the source from token a to token b, without spaces and outer parentheses */
+    const words = (a, b) => {
+      while (toks[a]?.s === "(" && toks[b - 1]?.s === ")") {
+        a++;
+        b--;
+      }
+      return toks
+        .slice(a, b)
+        .map((t) => t.s)
+        .join("");
+    };
     function member(t, n, tok) {
       if (!isAgg(t)) throw new CErr(`request for member '${n}' in something not a structure or union`, tok);
       if (!t.f) throw new CErr(`invalid use of incomplete type '${tname(t)}'`, tok);
@@ -2873,6 +4383,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return lvn(ft, o ? () => padd(base(), o) : base, {
           path: path ? path + n : "",
           tail: t.k === "union" || f.o === t.f.at(-1).o,
+          own: f.t.k === "arr" && f.t.s > 0,
         });
       }
       const U0 = f.t.s,
@@ -2907,7 +4418,20 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         bf: { get, set, o, pt: f.b < 32 || (f.b === 32 && !f.t.u) ? T.int : f.b === 32 ? T.uint : null },
       };
     }
-    function postfix(e, from = ops.length) {
+    /* an array inside a struct is an object of its own, unless it is the kind at the end that stands for as many as there is memory */
+    const field = (e, area, pure) => {
+      const { t, a, ua, path } = e;
+      e.pure = pure;
+      e.area =
+        e.own && pure && !(e.tail && alen(t) <= 1)
+          ? () => {
+              const lo = (ua || a)();
+              return { lo, hi: lo + t.s, n: path || "the array", t };
+            }
+          : area;
+      return e;
+    };
+    function postfix(e, from = ops.length, was = -1) {
       for (;;) {
         const tok = tk();
         if (tok.k !== "p") return e;
@@ -2933,6 +4457,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               return padd(a, i * z());
             };
             e = lvn(el, q(true), {
+              root: e.root,
+              area: e.area,
+              pure: acts === was,
               ua: q(false),
               path: nm && X.c ? `${nm}[${X.v()}]` : nm ? `${nm}[…]` : "",
               sc: e.sc && X.c,
@@ -2942,7 +4469,12 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           p = binary("+", e, x, tok);
           if (p.t.k !== "ptr") throw new CErr("subscripted value is neither array nor pointer", tok);
           if (p.t.t.k === "void") throw new CErr("dereferencing a 'void *' pointer", tok);
-          e = lvn(p.t.t, p.v, { sc: p.c });
+          e = lvn(p.t.t, guard(p, 0, p.t.t, "["), {
+            sc: p.c,
+            ua: p.v,
+            area: p.reg,
+            pure: acts === was,
+          });
         } else if (acc(".")) {
           const n = fieldName();
           if (e.t.k === "ptr" && isAgg(e.t.t))
@@ -2959,15 +4491,27 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               return p;
             };
           }
-          const sc = e.sc;
-          e = access(b, e.t, n.s, n, e.path ? e.path + "." : "");
+          const { sc, root, area } = e;
+          e = field(access(b, e.t, n.s, n, e.path ? e.path + "." : ""), area, acts === was);
           e.sc = sc;
+          e.root = root;
         } else if (acc("->")) {
           const n = fieldName(),
             p = rval(e);
           if (p.t.k !== "ptr") throw new CErr(`invalid type argument of '->' (have '${tname(p.t)}')`, tok);
-          const sc = p.c;
-          e = access(p.v, p.t.t, n.s, n, e.path ? e.path + "->" : "");
+          const sc = p.c,
+            path = e.path ? e.path + "->" : "";
+          if (isAgg(p.t.t) && p.t.t.f && p.reg && !p.c) {
+            const m = member(p.t.t, n.s, n),
+              o = Math.floor(m.o / 8),
+              at = guard(p, o, m.t, n.s),
+              raw = access(p.v, p.t.t, n.s, n, path);
+            e = field(
+              raw.bf ? raw : { ...access(() => at() - o, p.t.t, n.s, n, path), ua: raw.a },
+              p.reg,
+              acts === was,
+            );
+          } else e = field(access(p.v, p.t.t, n.s, n, path), p.reg, acts === was);
           e.sc = sc;
         } else if (is("++") || is("--")) {
           i++;
@@ -3101,10 +4645,13 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     function call(e, tok) {
       const args = [],
         from = ops.length;
+      acts++;
       if (!is(")"))
         do {
-          const right = ops.length;
+          const right = ops.length,
+            k = i;
           args.push(rval(asg()));
+          args.at(-1).txt = [k, i];
           clash(from, right, tok);
         } while (acc(","));
       need(")");
@@ -3125,6 +4672,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       const ctx = { used: true },
         sym = f.fnsym,
         evs = vs.map((a) => a.v),
+        regs = vs.some((a, k) => k < n && a.reg) ? vs.slice(0, n).map((a) => a.reg) : null,
         tv = vs.slice(n).map((a) => a.t);
       /* Recursion passes through v, so v holds as little as possible: what comes before and after the call has its own function. */
       const begin = () => {
@@ -3138,10 +4686,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             throw new Fault("SIGSEGV", `This line called a function at ${hex(p)}, but there is no function there.`);
         }
         noRet = null;
+        const from = regs && regs.map((r) => r && r());
         const x = [];
         for (let k = n; k < a.length; k++) x.push({ t: tv[k - n], v: a[k] });
         a.length = n;
-        return g.native ? { v: g.native(a, x) } : enter(g, a, x);
+        return g.native ? { v: g.native(a, x) } : enter(g, a, x, from);
       };
       const end = (s, sig) => {
         const v = leave(s, sig);
@@ -3152,6 +4701,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return {
         t: ft.r,
         ctx,
+        gone: !!sym?.never,
         v: () => {
           const s = begin();
           return s.g ? end(s, s.g.def.body.r(null)) : s.v;
@@ -3164,7 +4714,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return leave(s, g.def.body.r(null));
     }
     /* Sets up the stack frame of g and returns what leave() needs to take it down again. */
-    function enter(g, a, extra) {
+    function enter(g, a, extra, from) {
       const d = g.def,
         sFP = FP,
         sSP = SP,
@@ -3199,7 +4749,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       const f = { fn: g, fp: FP, l: d.l, v: d.args.slice(), vn: new Map(), vla: new Map(), extra, r: undefined, rv: 0 };
       frames.push(f);
       cur = f;
-      for (let k = 0; k < d.args.length; k++) d.put[k](FP - d.args[k].off, a[k]);
+      for (let k = 0; k < d.args.length; k++) {
+        const p = FP - d.args[k].off;
+        if (d.args[k].t.k === "ptr") took(p, a[k], from && from[k]);
+        d.put[k](p, a[k]);
+      }
       if (d.vn.length) evalVns(d.vn);
       step(d.l);
       return { g, f, up, sFP, sSP, ret };
@@ -3237,6 +4791,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return v;
     }
     function numTok(t) {
+      if (t.bad) throw new CErr(`invalid suffix "${t.bad}" on integer constant`, t);
       const s = t.s.replace(/'/g, ""),
         hx = /^0x/i.test(s);
       if (hx ? /[.p]/i.test(s) : /[.eE]/.test(s) || /^\d+[fF]$/.test(s)) {
@@ -3278,8 +4833,13 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
                   ? T.ullong
                   : T.ulong,
         x = ty.s === 8 ? v : Number(v);
-      return { t: ty, v: () => x, c: true };
+      if (/^0[0-7]{1,2}$/.test(m[1]) && v > 7n && !octal && !t.h && !/^0(22|27|33|37|77)$/.test(m[1])) {
+        octal = true; // once is enough
+        hint(`${m[1]} starts with 0, so C reads it as octal: its value is ${v}`, t);
+      }
+      return { t: ty, v: () => x, c: true, lit: s };
     }
+    let octal = false;
     function strTok() {
       const t = tk(),
         b = [];
@@ -3300,7 +4860,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const b = unescape(t.s.slice(1, -1), t);
         if (!b.length) throw new CErr("empty character constant", t);
         const v = b.length > 1 ? b.reduce((a, c) => (a << 8) | c, 0) : (b[0] << 24) >> 24;
-        return { t: T.int, v: () => v, c: true };
+        if (b.length > 1)
+          hint(`${t.s} holds ${b.length} characters, and a char has room for one. Text goes in double quotes`, t);
+        return { t: T.int, v: () => v, c: true, lit: t.s };
       }
       if (t.k === "str") {
         const { b } = strTok(),
@@ -3311,8 +4873,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         if (is("{")) {
           if (!fn) throw new CErr("statement expression outside a function", t);
           const outer = ops,
+            at = live,
             b = block();
           ops = outer;
+          live = at;
+          acts++;
           need(")");
           const e = b.last && rval(b.last);
           return {
@@ -3327,7 +4892,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         }
         const e = expr();
         need(")");
-        return e.asn ? { ...e, asn: false } : e;
+        return e.asn || e.o || e.not || e.lit || e.star ? { ...e, asn: false, o: null, not: false, lit: null } : e;
       }
       if (t.k !== "id" || (KWS.has(t.s) && t.s !== "_Generic"))
         throw new CErr(`expected expression before '${t.s}'`, t);
@@ -3381,6 +4946,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         need(",");
         const ty = typeName();
         need(")");
+        acts++;
         return {
           t: ty,
           v: () => {
@@ -3398,20 +4964,43 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       }
       const s = look(t.s);
       if (s) {
-        if (s.k === "const") return { t: T.int, v: () => s.v, c: true };
+        if (s.k === "const") return { t: T.int, v: () => s.v, c: true, lit: t.s };
         if (s.k === "type") throw new CErr(`expected expression before '${t.s}'`, t);
         if (s.k === "fn") {
           s.used ??= t;
           return { t: s.t, v: () => s.addr, fnsym: s, sc: true };
         }
+        if (s.vola) acts++; // reading it counts as doing something
         const who = isScalar(s.t) ? s : null;
         if (who) ops.push({ s });
-        if (s.st !== undefined) return lvn(s.t, () => s.st, { nm: t.s, path: t.s, sc: s.st != null, who }); // null: its own initializer
-        if (s.vla) return lvn(s.t, () => cur.vla.get(s), { nm: t.s, path: t.s });
+        const pure = !s.vola;
+        if (s.st !== undefined)
+          return lvn(s.t, () => s.st, {
+            nm: t.s,
+            path: t.s,
+            sc: s.st != null, // null: its own initializer
+            who,
+            pure,
+            area: () =>
+              s.st == null || !s.t.s ? null : { lo: s.st, hi: s.st + Math.max(s.t.s, s.ext || 0), n: s.n, t: s.t },
+          });
+        if (s.vla) return lvn(s.t, () => cur.vla.get(s), { nm: t.s, path: t.s, root: s });
         const off = () => FP - s.off,
           u = { use: s };
         fn?.ev.push(u);
-        return lvn(s.t, off, { nm: t.s, path: t.s, sym: s, u, who });
+        return lvn(s.t, off, {
+          nm: t.s,
+          path: t.s,
+          sym: s,
+          u,
+          who,
+          root: s,
+          pure,
+          area: () => {
+            const lo = FP - s.off;
+            return { lo, hi: lo + s.t.s, n: s.n, t: s.t };
+          },
+        });
       }
       if (/^_?setjmp$|^sigsetjmp$|^__builtin_setjmp$/.test(t.s)) hasSJ = true;
       const ov = /^__builtin_(add|sub|mul)_overflow$/.exec(t.s);
@@ -3425,6 +5014,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         need(")");
         if (p.t.k !== "ptr" || !isInt(p.t.t) || !isInt(a.t) || !isInt(b.t))
           throw new CErr(`invalid arguments to '${t.s}'`, t);
+        acts++;
         const R = p.t.t,
           w = save(R);
         return {
@@ -3462,7 +5052,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const p = optVar(t.s);
         return lvn(t.s === "optarg" ? ptr(T.char) : T.int, () => p, { nm: t.s, path: t.s });
       }
-      if (is("(") && /^(v?fork|wait(pid)?|pipe|popen|socket|pthread_\w+|sem_\w+)$/.test(t.s))
+      if (is("(") && /^(v?fork|wait(pid)?|popen|socket|pthread_\w+|sem_\w+)$/.test(t.s))
         throw new CErr(`'${t.s}' is not supported: Stepframe runs one program with one thread`, t);
       if (is("(") && !HDR_OF[t.s] && !/^__/.test(t.s)) {
         warn(`implicit declaration of function '${t.s}'. Declare it above this line`, t);
@@ -3535,6 +5125,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       };
       const setter = (ag, f) => (f.b ? access(() => 0, ag, f.n, tk()).bf : null);
       const val = (ty, o) => {
+        if (isAgg(ty) && !ty.f) throw new CErr(`'${tname(ty)}' is not defined, so it cannot have a value`, tk());
         if (isStr(ty)) return strInit(ty, o);
         if (is("{") && (ty.k === "arr" || isAgg(ty))) {
           i++;
@@ -3680,6 +5271,10 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       };
     let sw = null,
       loopD = 0;
+    /* Can the statement that comes next be reached? jumps: what the innermost loop or switch knows about its break and continue. */
+    let live = true,
+      jumps = null,
+      fixed = null; // what the last condition always is: 1, 0, or null if it depends
     function declaration(sp, first) {
       sp ??= specs();
       const R = [];
@@ -3690,7 +5285,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           tok = d.tok;
         let t = d.t;
         first = null;
-        const va = attr({ al: Math.max(sp.al || 1, d.al || 1) });
+        const va = attr({ al: Math.max(sp.al || 1, d.al || 1), never: sp.never });
         if (is("asm")) throw new CErr("inline assembly is not supported in Stepframe", tk());
         if (va.al > 1 && t.k !== "func") t = aligned(t, va.al);
         const here = scopes.at(-1),
@@ -3709,7 +5304,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               `'${n}' is defined inside another function. Functions inside functions are not supported in Stepframe; check for a missing '}' above`,
               tok,
             );
-          fnSym(n, t, tok);
+          if (va.never) fnSym(n, t, tok).never = true;
+          else fnSym(n, t, tok);
           continue;
         }
         if (t.k === "void") throw new CErr(`variable '${n}' declared void`, tok);
@@ -3717,6 +5313,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         if (old && !(scopes.length === 2 && old.k === "var")) throw new CErr(`redeclaration of '${n}'`, tok);
         if (!fn || sp.st === "static" || sp.st === "extern") {
           const s = old || { k: "var", n, t, st: null, kind: fn && sp.st !== "extern" ? "static" : "", l: tok.l };
+          s.vola = sp.vola;
           if (sp.st === "extern" && fn) {
             const g = scopes[1].get(n);
             if (g) {
@@ -3731,13 +5328,18 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             const q = is("{") || t.k === "arr" ? initList(t) : null;
             if (q) {
               s.t = q.t;
+              s.ext = q.ext; // with a flexible array at the end it is longer than its type says
               if (s.st == null) s.st = dataAlloc(Math.max(s.t.s, q.ext), s.t.al);
               startup.push(q.run(() => s.st));
             } else {
               const e = assignable(asg(), t, tok, "initialization"),
                 w = save(t);
               s.st ??= dataAlloc(t.s, t.al);
-              startup.push(() => w(s.st, e.v()));
+              startup.push(() => {
+                const v = e.v();
+                if (t.k === "ptr") took(s.st, v, e.reg && e.reg());
+                w(s.st, v);
+              });
               if (!e.c && e.lv) throw new CErr("initializer element is not constant", tok);
             }
           } else if (s.st == null) {
@@ -3749,7 +5351,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           if (fn && s.kind === "static") fn.scope.push(s);
           continue;
         }
-        const s = { k: "var", n, t, off: 0, kind: "", l: tok.l };
+        const s = { k: "var", n, t, off: 0, kind: "", l: tok.l, vola: sp.vola };
         if (t.k === "arr" && t.s === undefined) {
           s.vla = true;
           here.set(n, s);
@@ -3795,12 +5397,15 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               r();
             });
           } else {
-            const e = assignable(asg(), t, tok, "initialization").v,
+            const e0 = asg(),
+              { v: e, reg } = assignable(e0, t, tok, "initialization"),
               w = save(t);
+            owns(t, n, e0, tok);
             fn.ev.push({ def: s });
             R.push(() => {
               step(tok.l);
               const v = e();
+              if (t.k === "ptr") took(FP - s.off, v, reg && reg());
               w(FP - s.off, v);
             });
           }
@@ -3831,7 +5436,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       let s = scopes[1].get(n);
       if (s && s.k !== "fn") throw new CErr(`'${n}' redeclared as different kind of symbol`, tok);
       if (!s) {
-        s = { k: "fn", n, t, id: funcs.size, addr: codeAt(funcs.size), tok };
+        s = { k: "fn", n, t, id: funcs.size, addr: codeAt(funcs.size), tok, never: LEAVES.test(n) };
         funcs.set(n, s);
         byAddr.set(s.addr, s);
         scopes[1].set(n, s);
@@ -3848,6 +5453,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     }
     const jbs = [null];
     let hasSJ = false;
+    const labelled = (t) =>
+        /^(case|default)$/.test(t.s) || (t.k === "id" && toks[toks.indexOf(t, Math.max(0, i - 4000)) + 1]?.s === ":"),
+      pk0 = (t) => (/^(exit|_exit|abort|quick_exit|_Exit)$/.test(t.s) ? `${t.s}()` : null);
     const block = (sc, whole) => (whole ? block0(sc, whole) : inner(() => block0(sc)));
     function block0(sc, whole) {
       need("{");
@@ -3857,14 +5465,23 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         L = [];
       fn.scope = L;
       const ss = [];
-      let last = null;
+      let last = null,
+        left = null; // the statement of this block after which nothing can run
       while (!is("}")) {
         if (tk().k === "eof") throw new CErr("expected '}' at end of input", tk());
         if (is("_Static_assert")) {
           sassert();
           continue;
         }
-        const s = isType() && pk().s !== ":" ? declaration() : stmt();
+        const was = live,
+          t = tk(),
+          s = isType() && pk().s !== ":" ? declaration() : stmt();
+        if (was) left = null;
+        else if (left && !labelled(t) && !/^(break|return|;|\}|\{)$/.test(t.s) && s && !s.L) {
+          hint(`this can never run: the ${left} above always leaves first`, t);
+          left = null;
+        }
+        if (was && !live) left = /^(return|break|continue|goto)$/.test(t.s) ? `'${t.s}'` : pk0(t);
         last = s?.e || null;
         if (s) ss.push(s);
       }
@@ -3880,11 +5497,15 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         rs = ss.map((s) => s.r),
         hide = (n, sp) => {
           cur.v.length = n;
+          if (L.length) alive(L, 5);
           popTo(sp);
         },
         show = () => {
-          if (L.length) cur.v.push(...L);
+          if (!L.length) return;
+          cur.v.push(...L);
+          if (!whole) alive(L, 1);
         };
+      if (!whole) fn.inner.push(...L);
       /* the common case: no labels, no arrays of variable length, no setjmp. It is on the path of every nested call, so it stays small. */
       const quick = () => {
         const n = cur.v.length,
@@ -3904,7 +5525,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             const f = cur,
               n = f.v.length,
               sp = SP;
-            if (L.length) f.v.push(...L);
+            show();
             let k = seek ? find(seek) : 0;
             const sps = V ? [] : null;
             while (k < N) {
@@ -3940,18 +5561,12 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
                   if (sps && sps[k] !== undefined) popTo(sps[k]);
                   continue;
                 }
-                if (!whole) {
-                  f.v.length = n;
-                  popTo(sp);
-                }
+                if (!whole) hide(n, sp);
                 return sig;
               }
               k++;
             }
-            if (!whole) {
-              f.v.length = n;
-              popTo(sp);
-            }
+            if (!whole) hide(n, sp);
             return 0;
           };
       return { L: S, r, end, last };
@@ -3967,8 +5582,10 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       const e = rval(e0);
       need(")");
       if (!isScalar(e.t)) throw new CErr("used non-scalar where a condition is needed", tok);
+      fixed = always(e);
       return e.v;
     };
+    const always = (e) => (e.c ? (e.v() ? 1 : 0) : null);
     /* for (...); { ... }   The semicolon is the whole body, and what looks like the body runs once. */
     const lonely = (what, t) => {
       const semi = tk(),
@@ -3980,14 +5597,61 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           semi,
         );
     };
+    /* what: a loop or a switch. Returns what f returns, and leaves in hit whether a break and in again whether a continue was seen. */
+    let hit = false,
+      again = false;
+    const within = (f) => {
+      const up = jumps,
+        j = (jumps = { hit: false, again: false });
+      const r = f();
+      jumps = up;
+      hit = j.hit;
+      again = j.again;
+      return r;
+    };
     const loop = (f) => {
       loopD++;
       const s = sw;
-      const r = f();
+      const r = within(f);
       loopD--;
       sw = s;
       return r;
     };
+    /* if (x)
+         a();
+         b();      looks as if it belonged to the if */
+    const indent = (t) => (/^[ \t]*/.exec(srcLines[t.l - 1] ?? "") || [""])[0],
+      strays = (what, t, from) => {
+        const a = toks[from],
+          b = tk(),
+          end = toks[i - 1];
+        if (
+          !a ||
+          !b ||
+          a.s === "{" ||
+          a.h ||
+          b.h ||
+          t.h ||
+          /^(;|\}|else|case|default|while)$/.test(b.s) ||
+          b.k === "eof"
+        )
+          return;
+        const x = indent(a),
+          y = indent(b);
+        if (
+          a.l > t.l &&
+          b.l > end.l &&
+          x === y &&
+          a.c === x.length &&
+          b.c === y.length &&
+          x.length > indent(t).length &&
+          pk().s !== ":"
+        )
+          hint(
+            `this line is not part of the '${what}' above, whatever its indentation says. Put { } around everything that belongs to it`,
+            b,
+          );
+      };
     function stmt() {
       const t = tk(),
         l = t.l;
@@ -4011,11 +5675,25 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         switch (t.s) {
           case "if": {
             i++;
-            const c = test(t);
+            const c = test(t),
+              k = fixed,
+              was = live;
             lonely("if", t);
+            live = was && k !== 0;
+            let from = i,
+              what = "if";
             const [a, ev] = events(() => stmt() || NOP);
-            const [b, ev2] = events(() => (acc("else") ? stmt() || NOP : null)),
+            const yes = live;
+            live = was && k !== 1;
+            const [b, ev2] = events(() => {
+                if (!acc("else")) return null;
+                from = i;
+                what = "else";
+                return stmt() || NOP;
+              }),
               L = merge(a, b);
+            live ||= yes;
+            strays(what, what === "if" ? t : toks[from - 1], from);
             fn.ev.push({ parts: [ev, ev2] });
             return jump(L, (k) => {
               if (k) return a.L && a.L.has(k) ? a.r(k) : b.r(k);
@@ -4025,9 +5703,15 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           }
           case "while": {
             i++;
-            const [c, ev] = events(() => test(t));
+            const [c, ev] = events(() => test(t)),
+              k = fixed,
+              was = live,
+              from = i;
             lonely("while", t);
+            live = was && k !== 0;
             const [b, ev2] = events(() => loop(() => stmt() || NOP));
+            live = hit || (k !== 1 && (was || live));
+            strays("while", t, from);
             fn.ev.push({ loop: true, parts: [ev, ev2] });
             return jump(b.L, (k) => {
               for (;;) {
@@ -4046,8 +5730,12 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             i++;
             const [[b, w, c], ev] = events(() => {
               const b = loop(() => stmt() || NOP),
-                w = need("while");
-              return [b, w, test(w)];
+                w = need("while"),
+                out = hit;
+              live ||= again;
+              const c = test(w);
+              live = out || (live && fixed !== 1);
+              return [b, w, c];
             });
             fn.ev.push({ loop: true, post: true, parts: [ev] });
             need(";");
@@ -4077,33 +5765,49 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               n = null;
             if (isType()) a = declaration()?.r;
             else if (!acc(";")) {
-              const e = drop(expr());
+              const was = acts,
+                t0 = tk(),
+                e = drop(expr(), was, t0);
               need(";");
               a = () => {
                 step(l);
                 e.v();
               };
             }
+            let k = 1;
             const [, ev] = events(() => {
               if (is(";")) return;
               const e = rval(expr());
+              k = always(e);
               if (!isScalar(e.t)) throw new CErr("used non-scalar where a condition is needed", t);
               c = e.v;
             });
             need(";");
             const [, ev3] = events(() => {
-              if (!is(")")) n = drop(expr()).v;
+              if (is(")")) return;
+              const was = acts,
+                t0 = tk();
+              n = drop(expr(), was, t0).v;
             });
             need(")");
             lonely("for", t);
+            const was = live,
+              from = i;
+            live = was && k !== 0;
             const [b, ev2] = events(() => loop(() => stmt() || NOP));
+            live = hit || (k !== 1 && (was || live));
+            strays("for", t, from);
             fn.ev.push({ loop: true, parts: [ev, ev2, ev3] });
             scopes.pop();
             tags.pop();
             fn.scope = up;
             fn.blk = upB;
+            fn.inner.push(...L);
             const first = (k) => {
-                if (L.length) cur.v.push(...L);
+                if (L.length) {
+                  cur.v.push(...L);
+                  alive(L, 1);
+                }
                 if (!k) {
                   if (a) a(null);
                   else step(l);
@@ -4116,6 +5820,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               },
               last = (m, sp, s) => {
                 cur.v.length = m;
+                if (L.length) alive(L, 5);
                 popTo(sp);
                 return s > 2 ? s : 0;
               };
@@ -4142,9 +5847,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               c = q.v,
               W = q.t.u ? (v) => BigInt.asUintN(q.t.s * 8, v) : (v) => BigInt.asIntN(q.t.s * 8, v),
               S = { m: new Map(), d: null, rg: [], w: W },
-              up = sw;
+              up = sw,
+              was = live,
+              j = jumps;
             sw = S;
-            const [b, ev] = events(() => stmt() || NOP);
+            live = false;
+            const [b, ev] = events(() => within(() => stmt() || NOP));
+            live ||= hit || (was && !S.d);
+            if (j) j.again ||= again;
             fn.ev.push({ parts: [ev] });
             sw = up;
             return jump(b.L, (k) => {
@@ -4166,6 +5876,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           case "case": {
             i++;
             if (!sw) throw new CErr("case label not within a switch statement", t);
+            falls(t);
             const lo = sw.w(constBig(t)),
               hi = acc("...") ? sw.w(constBig(t)) : lo;
             need(":");
@@ -4179,6 +5890,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           case "default": {
             i++;
             if (!sw) throw new CErr("'default' label not within a switch statement", t);
+            falls(t);
             need(":");
             return label((sw.d = {}));
           }
@@ -4186,14 +5898,19 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             i++;
             need(";");
             if (!loopD && !sw) throw new CErr("break statement not within loop or switch", t);
+            jumps.hit ||= live;
+            live = false;
             return jump(null, () => (step(l), 1));
           case "continue":
             i++;
             need(";");
             if (!loopD) throw new CErr("continue statement not within a loop", t);
+            jumps.again ||= live;
+            live = false;
             return jump(null, () => (step(l), 2));
           case "goto": {
             i++;
+            live = false;
             if (acc("*")) {
               const e = rval(expr());
               need(";");
@@ -4218,6 +5935,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           case "return": {
             i++;
             const R = fn.t.r;
+            live = false;
+            fn.back = true;
             if (acc(";")) {
               if (R.k !== "void") warn("'return' with no value, in function returning non-void", t);
               return jump(null, () => (step(l), 3));
@@ -4232,7 +5951,19 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
                 return 3;
               });
             }
-            const e = assignable(e0, R, t, "return").v;
+            const q = assignable(e0, R, t, "return"),
+              gone = R.k === "ptr" && (q.loc || rval(e0).may);
+            if (gone)
+              warn(
+                `this returns the address of '${gone.n}', which stops existing when ${fn.n}() returns.${q.loc ? " gcc makes it return NULL." : ""} Use malloc, or let the caller pass the memory`,
+                t,
+              );
+            const e = q.loc
+              ? () => {
+                  q.v();
+                  return 0;
+                }
+              : q.v;
             return jump(null, () => {
               step(l);
               const v = (cur.rv = e());
@@ -4247,9 +5978,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             throw new CErr("inline assembly is not supported in Stepframe", t);
         }
       }
-      const e = expr();
+      const was = acts,
+        e = expr();
       need(";");
-      if (!is("}") || pk().s !== ")") drop(e);
+      if (!is("}") || pk().s !== ")") drop(e, was, t);
+      if (e.gone) live = false;
       return {
         L: null,
         e,
@@ -4261,7 +5994,31 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       };
     }
     const NOP = jump(null, () => 0);
+    const LEAVES =
+      /^(exit|_exit|_Exit|quick_exit|abort|_?(sig)?longjmp|__assert_fail|__builtin_(abort|exit|trap|unreachable))$/;
+    /* A case that the one above runs into. A comment with the word fall in it, or an empty case, says that it is meant. */
+    const falls = (t) => {
+      const prev = toks[i - 2];
+      let k = i - 1; // to the first token after this label and the ones that follow it directly
+      while (/^(case|default)$/.test(toks[k]?.s)) {
+        while (toks[k] && toks[k].s !== ":") k++;
+        k++;
+      }
+      if (
+        live &&
+        prev.s !== ":" &&
+        !t.h &&
+        !/^(break|;|\})$/.test(toks[k]?.s) &&
+        !/fall/i.test(srcLines.slice(prev.l - 1, t.l).join("\n"))
+      )
+        hint(
+          `the case above has no 'break', so it runs on into this one. Write /* fall through */ if that is meant`,
+          t,
+        );
+      live = true;
+    };
     const label = (k) => {
+      live = true;
       const s = is("}") ? NOP : isType() && pk().s !== ":" ? declaration() || NOP : stmt() || NOP,
         L = new Set(s.L || []);
       L.add(k);
@@ -4306,7 +6063,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const sp = specs();
         if (acc(";")) continue;
         const d = declr(sp.t);
-        attr();
+        attr(sp);
         if (d.t.k === "func" && d.ps?.ps.kr && !is(";") && !is(",")) {
           while (!is("{")) {
             const q = specs();
@@ -4321,6 +6078,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         }
         if (d.t.k === "func" && is("{")) {
           const g = fnSym(d.n, d.t, d.tok);
+          if (sp.never) g.never = true;
           if (g.def) throw new CErr(`redefinition of '${d.n}'`, d.tok);
           g.t = d.t;
           if (d.n === "main" && !(isInt(d.t.r) && d.t.r.s === 4)) warn("return type of 'main' is not 'int'", d.tok);
@@ -4333,6 +6091,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             scope: [],
             labels: new Map(),
             blk: { vars: [], subs: [] },
+            inner: [], // the variables of inner blocks
             ev: [],
             count: 0,
           };
@@ -4345,10 +6104,16 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           }
           const bt = tags;
           bt.push(tg);
+          live = true;
+          jumps = null;
           const b = block(sc, true);
           bt.pop();
+          if (live && d.t.r.k !== "void" && d.n !== "main" && !g.never)
+            warn(`${d.n}() can get to its end without a 'return', and then the caller gets garbage`, toks[i - 1]);
+          if (!live && !fn.back) g.never = true; // it always exits or loops for ever
           for (const [n, k] of fn.labels) if (!k.def) throw new CErr(`label '${n}' used but not defined`, k.use);
           g.def.body = b;
+          g.def.inner = fn.inner;
           g.def.end = b.end;
           /* As gcc does without optimization or a stack protector: the parameters go below the variables, so that an overflow meets the
              same things at the same distances. Each takes the space of the registers it arrives in, and fills gaps left by the ones before. */
@@ -4423,7 +6188,23 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       const s = q.toString().padStart(p + 1, "0");
       return p ? s.slice(0, -p) + "." + s.slice(-p) : s;
     }
-    const sci = (x, p) => x.toExponential(Math.min(100, p)).replace(/e([-+])(\d)$/, "e$10$2");
+    const sci = (x, p) => {
+      let r = x.toExponential(Math.min(100, p));
+      /* exactly halfway between two results, C takes the even one and JavaScript the larger one */
+      if (
+        x &&
+        p < 25 &&
+        /\.\d*5e/.test(x.toExponential()) &&
+        x.toExponential().split("e")[0].replace(".", "").length === p + 2
+      ) {
+        const [m, e] = r.split("e"),
+          half = Number(r) - x,
+          d = +m.at(-1);
+        if (d % 2 && half > 0 && x - Number(m.slice(0, -1) + (d - 1) + "e" + e) === half)
+          r = m.slice(0, -1) + (d - 1) + "e" + e;
+      }
+      return r.replace(/e([-+])(\d)$/, "e$10$2");
+    };
     /* What a real printf finds when an argument is missing: what is left in the registers that carry arguments, and after those the stack
        of the function that called it. regs: how many of the registers the format's arguments can use. */
     const LEFT = [0x7fffffffe0e8n, 0x7fffffffe0f8n, 0x555555557dd8n, 0n, 0x7ffff7fca380n],
@@ -4473,8 +6254,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             w = -w;
           }
         } else w = +w || 0;
-        const dot = /\./.test(all);
+        let dot = /\./.test(all);
         let prec = pr === "*" ? Number(next().v) : dot ? +pr || 0 : -1;
+        if (prec < 0) dot = false; // as if it was not given
         let r = "",
           sg = "",
           z = fl.includes("0") && !fl.includes("-");
@@ -4518,8 +6300,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           } else r = latin(cstr(ad));
         } else if (c === "p") {
           const v = next(pos).v;
-          r = v && v !== 0n ? "0x" + v.toString(16) : "(nil)";
-          z = false;
+          r = v && v !== 0n ? v.toString(16).padStart(prec, "0") : "(nil)";
+          if (v && v !== 0n) sg = (fl.includes("+") ? "+" : fl.includes(" ") ? " " : "") + "0x";
+          if (dot || !sg) z = false;
         } else if (/[fFeEgGaA]/.test(c)) {
           const a = next(pos);
           let v = isFlt(a.t) ? a.v : 0;
@@ -4543,7 +6326,10 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
                 r = r.replace(/^(\d+)(\.\d*?)0*(e.*)?$/, (_, a, b, e) => a + (b === "." ? "" : b) + (e || ""));
             } else {
               let e = 0;
-              if (v) {
+              if (v && v < 2 ** -1022) {
+                v = v * 2 ** 1000 * 2 ** 22;
+                e = -1022;
+              } else if (v) {
                 while (v >= 2) {
                   v /= 2;
                   e++;
@@ -4553,9 +6339,12 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
                   e--;
                 }
               }
-              r = "0x" + v.toString(16) + "p" + (e < 0 ? "" : "+") + e;
+              if (prec >= 0 && prec < 13) v = even(v * 16 ** prec) / 16 ** prec;
+              const [w, f = ""] = v.toString(16).split(".");
+              sg += "0x";
+              r = w + (prec > 0 || f ? "." + f.padEnd(prec, "0") : "") + "p" + (e < 0 ? "" : "+") + e;
             }
-            if (fl.includes("#") && !dot && !r.includes(".")) r += ".";
+            if (fl.includes("#") && !r.includes(".")) r = r.replace(/(?=[ep][-+]|$)/, ".");
           }
           if (c < "a") r = r.toUpperCase();
         } else if (c === "n") {
@@ -4564,7 +6353,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             SV.i4(typeof a === "bigint" ? np(a) : a, o.length);
           }
           continue;
-        } else if (c === "m") r = "Success";
+        } else if (c === "m") r = ERR[LD.i4(errnoP)] || "Success";
         else {
           o += all;
           continue;
@@ -4634,7 +6423,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           const x = rd();
           if (x !== 37) {
             bk(x);
-            return n;
+            return x < 0 && !n ? -1 : n;
           }
           continue;
         }
@@ -4690,7 +6479,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         let str = "";
         const fl = /[fFeEgGa]/.test(c),
           ok = fl
-            ? /^[-+]?(\d*\.?\d*([eE][-+]?\d*)?|i(n(f)?)?|n(a(n)?)?)$/i
+            ? /^[-+]?(\d*\.?\d*(e[-+]?\d*)?|0x[\da-f]*\.?[\da-f]*(p[-+]?\d*)?|i(n(f(i(n(i(ty?)?)?)?)?)?)?|n(a(n)?)?)$/i
             : /[xXp]/.test(c)
               ? /^[-+]?(0?|0[xX][\da-fA-F]*|[\da-fA-F]+)$/
               : c === "i"
@@ -4707,14 +6496,16 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           }
           str += String.fromCharCode(x);
         }
-        if (!/[\da-fA-F]/.test(str)) return eof && !str && !n ? -1 : n;
+        if (fl ? !/\d|inf(inity)?$|nan/i.test(str) : !/[\da-fA-F]/.test(str)) return eof && !str && !n ? -1 : n;
         if (sup) continue;
         const p = need();
         if (fl) {
-          const v = Number(str.replace(/[eE][-+]?$/, ""));
+          const m = flt(str);
+          if (!m || (/^[-+]?0x$/i.test(str) && max > str.length)) return n;
+          const v = toF(m);
           len === "l" ? SV.f8(p, v) : len === "L" ? SV.f16(p, v) : SV.f4(p, v);
         } else {
-          const v = toInt(str, /[xXp]/.test(c) ? 16 : c === "o" ? 8 : c === "i" ? 0 : 10).v;
+          const v = fit64(toInt(str, /[xXp]/.test(c) ? 16 : c === "o" ? 8 : c === "i" ? 0 : 10).v, /[uxXop]/.test(c));
           const B = len === "hh" ? 1 : len === "h" ? 2 : len || c === "p" ? 8 : 4;
           B === 8 ? SV.u8(p, BigInt.asUintN(64, v)) : SV["u" + B](p, Number(BigInt.asUintN(B * 8, v)));
         }
@@ -4722,6 +6513,27 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       }
       return n;
     }
+    /* what strtol and strtoul make of a number that is too large: the largest one they have */
+    const fit64 = (v, u) => {
+      const hi = u ? (1n << 64n) - 1n : (1n << 63n) - 1n,
+        lo = u ? -hi : -(1n << 63n),
+        r = v > hi ? hi : v < lo ? (u ? hi : lo) : v;
+      if (r !== v) SV.i4(errnoP, 34);
+      return u ? BigInt.asUintN(64, r) : r;
+    };
+    const flt = (s) =>
+        /^\s*[-+]?(0x([\da-f]+\.?[\da-f]*|\.[\da-f]+)(p[-+]?\d+)?|\d+\.?\d*(e[-+]?\d+)?|\.\d+(e[-+]?\d+)?|inf(inity)?|nan)/i.exec(
+          s,
+        ),
+      toF = (m) => {
+        const s = m[0].trim(),
+          neg = s[0] === "-",
+          x = /^[-+]?0x([\da-f]*)\.?([\da-f]*)(?:p([-+]?\d+))?$/i.exec(s);
+        if (/inf/i.test(s)) return neg ? -Infinity : Infinity;
+        if (!x) return Number(s);
+        const v = Number(BigInt("0x" + (x[1] + x[2]))) * 2 ** (+(x[3] || 0) - 4 * x[2].length);
+        return neg ? -v : v;
+      };
     function toInt(s, base) {
       const m = /^\s*([-+]?)(0[xX](?=[\da-fA-F]))?/.exec(s);
       let k = m[0].length;
@@ -4737,10 +6549,21 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (k === st) return { v: 0n, n: 0 };
       return { v: m[1] === "-" ? -v : v, n: k };
     }
+    let cwd = "/home/user";
     const FB = 0x7ffff7e1b000,
-      disk = new Map(),
+      disk = new Map(), // files, by their full path
+      dirs = new Set(["/", "/home", "/home/user", "/tmp"]),
+      up = (n) => n.slice(0, n.lastIndexOf("/")) || "/",
+      where = (path) => {
+        const n = typeof path === "string" ? path : latin(path),
+          o = [];
+        for (const x of ((n[0] === "/" ? "" : cwd + "/") + n).split("/"))
+          if (x === "..") o.pop();
+          else if (x && x !== ".") o.push(x);
+        return "/" + o.join("/");
+      },
       fhs = [
-        { f: { d: input, n: input.length }, p: 0, r: 1 },
+        { f: { d: input, n: input.length }, p: 0, r: 1, keys: 1 },
         { std: 1, w: 1 },
         { std: 1, w: 1 },
       ];
@@ -4759,13 +6582,34 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (open) throw new Wait();
       starved = true;
     };
+    /* a stream is used the wrong way round: real C returns an error that few programs look at */
+    const wrongWay = (h, w) => {
+      h.err = true;
+      SV.i4(errnoP, 9);
+      note(
+        w
+          ? `This file was opened${h.m ? ` with "${h.m}", which is` : ""} for reading only, so nothing was written.`
+          : `This file was opened${h.m ? ` with "${h.m}", which is` : ""} for writing only, so nothing can be read from it.`,
+        "way" + w,
+      );
+      return -1;
+    };
+    /* nothing more comes from this pipe */
+    const dry = (h) => {
+      if (h.pipe && fhs.some((x) => x && x.f === h.f && x.w))
+        throw new Limit(
+          "Stopped: this read waits for data from a pipe that is still open for writing, and nothing will write to it. Close the writing end first.",
+        );
+    };
     const getc = (p = FB) => {
         const h = fh(p);
-        if (h.r && h.p < h.f.n) {
-          if (p === FB) heard(h.p + 1);
+        if (!h.r) return wrongWay(h, false);
+        if (h.p < h.f.n) {
+          if (h.keys) heard(h.p + 1);
           return h.f.d[h.p++];
         }
-        if (p === FB) outOfInput();
+        if (h.keys) outOfInput();
+        dry(h);
         h.eof = true;
         return -1;
       },
@@ -4778,8 +6622,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       };
     const fout = (p, b) => {
       const h = fh(p);
-      if (h.std) return write(b);
-      if (!h.w) return;
+      if (h.std) return (write(b), true);
+      if (!h.w) return (wrongWay(h, true), false);
       const f = h.f,
         o = h.a ? f.n : h.p;
       if (o + b.length > f.d.length) {
@@ -4790,6 +6634,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       f.d.set(b, o);
       f.n = Math.max(f.n, o + b.length);
       h.p = o + b.length;
+      return true;
     };
     const cmpb = (a, b, n, z, lc) => {
       for (let k = 0; k < n; k++) {
@@ -4836,18 +6681,18 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (!g) throw new Fault("SIGSEGV", `The callback pointer ${hex(p)} is not a function.`);
       return invoke(g, a);
     };
-    function msort(b, n, z, f) {
+    function msort(b, n, z, f, more = []) {
       if (n < 2) return;
       const n1 = n >> 1;
-      msort(b, n1, z, f);
-      msort(b + n1 * z, n - n1, z, f);
+      msort(b, n1, z, f, more);
+      msort(b + n1 * z, n - n1, z, f, more);
       const o = [];
       let x = b,
         y = b + n1 * z,
         l = n1,
         r = n - n1;
       while (l && r) {
-        if (callCb(f, [x, y]) <= 0) {
+        if (callCb(f, [x, y, ...more]) <= 0) {
           o.push(getBytes(x, z));
           x += z;
           l--;
@@ -4870,7 +6715,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       const h = new Set(cstr(d));
       while (LD.u1(p) && h.has(LD.u1(p))) p++;
       if (!LD.u1(p)) {
-        sv.set(0);
+        sv.set(p);
         return 0;
       }
       const st = p;
@@ -4878,7 +6723,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (LD.u1(p)) {
         SV.u1(p, 0);
         sv.set(p + 1);
-      } else sv.set(0);
+      } else sv.set(p);
       return st;
     };
     const cp = ptr(T.char),
@@ -4904,22 +6749,15 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return r;
       };
     const snp = (p, n, b) => {
+        allow("snprintf", p, n, Math.min(b.length + 1, n), true);
         if (n > 0) wstr(p, b.subarray(0, Math.min(b.length, n - 1)));
         return b.length;
       },
-      pr = (b) => (write(b), b.length);
+      OUT = FB + 256,
+      put = (p, b) => (fout(p, b) ? b.length : -1),
+      pr = (b) => put(OUT, b);
     bi("printf", I, [ccp], (a) => pr(format(S(a[0]), a.slice(1))), 1);
-    bi(
-      "fprintf",
-      I,
-      [FL, ccp],
-      (a) => {
-        const b = format(S(a[1]), a.slice(2), 4);
-        fout(a[0].v, b);
-        return b.length;
-      },
-      1,
-    );
+    bi("fprintf", I, [FL, ccp], (a) => put(a[0].v, format(S(a[1]), a.slice(2), 4)), 1);
     bi(
       "sprintf",
       I,
@@ -4933,86 +6771,79 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     );
     bi("snprintf", I, [cp, Z, ccp], (a) => snp(a[0].v, N(a[1].v), format(S(a[2]), a.slice(3), 3)), 1);
     bi("vprintf", I, [ccp, VA], (a) => pr(format(S(a[0]), va2(a[1]))));
-    bi("vfprintf", I, [FL, ccp, VA], (a) => {
-      const b = format(S(a[1]), va2(a[2]));
-      fout(a[0].v, b);
-      return b.length;
-    });
+    bi("vfprintf", I, [FL, ccp, VA], (a) => put(a[0].v, format(S(a[1]), va2(a[2]))));
+    bi(
+      "dprintf",
+      I,
+      [I, ccp],
+      (a) => (fhs[a[0].v] ? put(FB + 256 * a[0].v, format(S(a[1]), a.slice(2), 4)) : fail(9)),
+      1,
+    );
+    for (const n of ["asprintf", "vasprintf"])
+      bi(
+        n,
+        I,
+        n[0] === "v" ? [ptr(cp), ccp, VA] : [ptr(cp), ccp],
+        (a) => {
+          const b = format(S(a[1]), n[0] === "v" ? va2(a[2]) : a.slice(2), 4),
+            p = malloc(b.length + 1);
+          wstr(p, b);
+          SV.p(a[0].v, p);
+          return b.length;
+        },
+        n[0] !== "v",
+      );
     bi("vsprintf", I, [cp, ccp, VA], (a) => {
       const b = format(S(a[1]), va2(a[2]));
       wstr(a[0].v, b);
       return b.length;
     });
     bi("vsnprintf", I, [cp, Z, ccp, VA], (a) => snp(a[0].v, N(a[1].v), format(S(a[2]), va2(a[3]))));
-    bi(
-      "scanf",
-      I,
-      [ccp],
-      (a) =>
-        scan(
-          () => getc(),
-          () => ungetc(),
-          S(a[0]),
-          a.slice(1),
-        ),
-      1,
-    );
-    bi(
-      "fscanf",
-      I,
-      [FL, ccp],
-      (a) =>
-        scan(
-          () => getc(a[0].v),
-          () => ungetc(a[0].v),
-          S(a[1]),
-          a.slice(2),
-        ),
-      1,
-    );
-    bi(
-      "sscanf",
-      I,
-      [ccp, ccp],
-      (a) => {
-        const s = S(a[0]);
-        let k = 0;
-        return scan(
-          () => (k < s.length ? s[k++] : -1),
-          () => k--,
-          S(a[1]),
-          a.slice(2),
-        );
-      },
-      1,
-    );
+    /* scanf and its relatives: from the keyboard, a stream or a string, with a list of arguments or a va_list */
+    const reader = (from) => {
+      if (from.t.t.s !== 1) return [() => getc(from.v), () => ungetc(from.v)];
+      const s = S(from);
+      let k = 0;
+      return [() => (k < s.length ? s[k++] : -1), () => k--];
+    };
+    for (const [n, from] of [
+      ["scanf", null],
+      ["fscanf", FL],
+      ["sscanf", ccp],
+    ]) {
+      const k = from ? 1 : 0,
+        src = (a) => (from ? { t: from, v: a[0].v } : { t: FL, v: FB }),
+        ps = from ? [from, ccp] : [ccp];
+      bi(n, I, ps, (a) => scan(...reader(src(a)), S(a[k]), a.slice(k + 1)), 1);
+      bi("v" + n, I, [...ps, VA], (a) => scan(...reader(src(a)), S(a[k]), va2(a[k + 1])));
+    }
     bi("puts", I, [ccp], (a) => {
       const s = S(a[0]);
-      write(s);
-      write([10]);
-      return s.length + 1;
+      fout(OUT, s);
+      return fout(OUT, [10]) ? s.length + 1 : -1;
     });
-    bi("putchar", I, [I], (a) => (write([a[0].v & 255]), a[0].v & 255));
-    for (const n of ["putc", "fputc"]) bi(n, I, [I, FL], (a) => (fout(a[1].v, [a[0].v & 255]), a[0].v & 255));
-    bi("fputs", I, [ccp, FL], (a) => (fout(a[1].v, S(a[0])), 1));
+    bi("putchar", I, [I], (a) => (fout(OUT, [a[0].v & 255]) ? a[0].v & 255 : -1));
+    for (const n of ["putc", "fputc"]) bi(n, I, [I, FL], (a) => (fout(a[1].v, [a[0].v & 255]) ? a[0].v & 255 : -1));
+    bi("fputs", I, [ccp, FL], (a) => (fout(a[1].v, S(a[0])) ? 1 : -1));
     bi("getchar", I, [], () => getc());
     for (const n of ["getc", "fgetc"]) bi(n, I, [FL], (a) => getc(a[0].v));
     bi("ungetc", I, [I, FL], (a) => {
       if (a[0].v >= 0) ungetc(a[1].v);
       return a[0].v;
     });
-    const line = (n, p) => {
+    const line = (n, p, stop = 10) => {
       const b = [];
       while (b.length < n) {
         const c = getc(p);
         if (c < 0) break;
         b.push(c);
-        if (c === 10) break;
+        if (c === stop) break;
       }
       return b;
     };
     bi("fgets", cp, [cp, I, FL], (a) => {
       const b = line(a[1].v - 1, a[2].v);
+      allow("fgets", a[0].v, a[1].v, b.length + 1, true);
       if (!b.length) return 0;
       wstr(a[0].v, b);
       return a[0].v;
@@ -5024,8 +6855,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       wstr(a[0].v, b);
       return a[0].v;
     });
-    bi("getline", T.long, [ptr(cp), ptr(Z), FL], (a) => {
-      const b = line(Infinity, a[2].v);
+    const readLine = (a, stop) => {
+      const b = line(Infinity, a.at(-1).v, stop);
       if (!b.length) return -1n;
       let p = LD.p(a[0].v),
         n = p ? N(LD.u8(a[1].v)) : 0;
@@ -5037,14 +6868,17 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       }
       wstr(p, b);
       return big(b.length);
-    });
+    };
+    bi("getline", T.long, [ptr(cp), ptr(Z), FL], (a) => readLine(a, 10));
+    bi("getdelim", T.long, [ptr(cp), ptr(Z), I, FL], (a) => readLine(a, a[2].v));
     const take = (p, n) => {
       const h = fh(p);
-      if (!h.r) return new Uint8Array(0);
+      if (!h.r) return (wrongWay(h, false), new Uint8Array(0));
       const b = h.f.d.slice(h.p, Math.min(h.f.n, h.p + n));
-      if (p === FB) heard(h.p + b.length);
+      if (h.keys) heard(h.p + b.length);
       if (b.length < n) {
-        if (p === FB) outOfInput();
+        if (h.keys) outOfInput();
+        if (!b.length) dry(h);
         h.eof = true;
       }
       h.p += b.length;
@@ -5054,20 +6888,50 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     bi("setbuf", V, [FL, cp], () => 0);
     bi("setvbuf", I, [FL, cp, I, Z], () => 0);
     bi("feof", I, [FL], (a) => (fh(a[0].v).eof ? 1 : 0));
+    const openAs = (path, m) => {
+        const n = where(path);
+        let f = disk.get(n);
+        if (dirs.has(n)) return fail(21);
+        if (m[0] === "r" && !f) return fail(2);
+        if (!f && !dirs.has(up(n))) return fail(2);
+        if (!f || m[0] === "w") disk.set(n, (f = { d: new Uint8Array(64), n: 0 }));
+        return stream(f, m);
+      },
+      stream = (f, m) => ({
+        f,
+        m,
+        p: m[0] === "a" && !m.includes("+") ? f.n : 0,
+        r: m[0] === "r" || m.includes("+"),
+        w: m[0] !== "r" || m.includes("+"),
+        a: m[0] === "a",
+      });
     bi("fopen", FL, [ccp, ccp], (a) => {
-      const n = latin(S(a[0])),
-        m = latin(S(a[1]));
-      let f = disk.get(n);
-      if (m[0] === "r" && !f) {
-        SV.i4(errnoP, 2);
-        return 0;
-      }
-      if (!f || m[0] === "w") disk.set(n, (f = { d: new Uint8Array(64), n: 0 }));
-      return (
-        FB +
-        256 *
-          slotFor({ f, p: 0, r: m[0] === "r" || m.includes("+"), w: m[0] !== "r" || m.includes("+"), a: m[0] === "a" })
-      );
+      const h = openAs(S(a[0]), latin(S(a[1])));
+      return h === -1 ? 0 : FB + 256 * slotFor(h);
+    });
+    bi("freopen", FL, [ccp, ccp, FL], (a) => {
+      fh(a[2].v);
+      const i = (a[2].v - FB) / 256,
+        h = a[0].v ? openAs(S(a[0]), latin(S(a[1]))) : fhs[i];
+      fhs[i] = h === -1 ? null : h;
+      return h === -1 ? 0 : a[2].v;
+    });
+    bi("fdopen", FL, [I, ccp], (a) => (fhs[a[0].v] ? FB + 256 * a[0].v : (fail(9), 0)));
+    bi("tmpfile", FL, [], () => FB + 256 * slotFor(stream({ d: new Uint8Array(64), n: 0 }, "w+")));
+    let temps = 0;
+    const tempName = () => "file" + (0x41a7 * ++temps).toString(36).padStart(6, "0").toUpperCase();
+    bi("tmpnam", cp, [cp], (a) => {
+      const b = bytes("/tmp/" + tempName()),
+        p = a[0].v || dataAlloc(20, 1);
+      wstr(p, b);
+      return p;
+    });
+    bi("mkstemp", I, [cp], (a) => {
+      const n = latin(S(a[0]));
+      if (!n.endsWith("XXXXXX")) return fail(22);
+      const name = n.slice(0, -6) + tempName().slice(-6);
+      wstr(a[0].v, bytes(name));
+      return openFd(bytes(name), 194);
     });
     bi("fclose", I, [FL], (a) => {
       fh(a[0].v);
@@ -5083,33 +6947,82 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       h.eof = false;
       return 0;
     });
+    bi("fgetpos", I, [FL, vp], (a) => (SV.i8(a[1].v, big(fh(a[0].v).p ?? 0)), SV.i8(a[1].v + 8, 0n), 0));
+    bi("fsetpos", I, [FL, vp], (a) => {
+      const h = fh(a[0].v);
+      h.p = N(LD.i8(a[1].v));
+      h.eof = false;
+      return 0;
+    });
+    bi("clearerr", V, [FL], (a) => {
+      const h = fh(a[0].v);
+      h.eof = h.err = false;
+      return 0;
+    });
     bi("ftell", T.long, [FL], (a) => big(fh(a[0].v).p ?? -1));
     bi("rewind", V, [FL], (a) => {
       const h = fh(a[0].v);
       h.p = 0;
-      h.eof = false;
+      h.eof = h.err = false;
       return 0;
     });
-    bi("remove", I, [ccp], (a) => (disk.delete(latin(S(a[0]))) ? 0 : -1));
-    bi("ferror", I, [FL], () => 0);
-    bi("perror", V, [ccp], (a) => (write(S(a[0])), write(bytes(": " + (ERR[LD.i4(errnoP)] || "Success") + "\n")), 0));
+    const erase = (path, dir) => {
+      const n = where(path);
+      if (dirs.has(n)) {
+        if (!dir) return fail(21);
+        if ([...disk.keys(), ...dirs].some((x) => x !== n && up(x) === n)) return fail(39);
+        dirs.delete(n);
+        return 0;
+      }
+      return disk.has(n) ? (dir === 1 ? fail(20) : (disk.delete(n), 0)) : fail(2);
+    };
+    bi("remove", I, [ccp], (a) => erase(S(a[0]), 2));
+    bi("rmdir", I, [ccp], (a) => erase(S(a[0]), 1));
+    bi("rename", I, [ccp, ccp], (a) => {
+      const x = where(S(a[0])),
+        y = where(S(a[1]));
+      if (dirs.has(x)) {
+        for (const d of [...dirs])
+          if (d === x || d.startsWith(x + "/")) (dirs.delete(d), dirs.add(y + d.slice(x.length)));
+        for (const [k, f] of [...disk]) if (k.startsWith(x + "/")) (disk.delete(k), disk.set(y + k.slice(x.length), f));
+        return 0;
+      }
+      if (!disk.has(x) || !dirs.has(up(y))) return fail(2);
+      const f = disk.get(x);
+      disk.delete(x);
+      disk.set(y, f);
+      return 0;
+    });
+    bi("ferror", I, [FL], (a) => (fh(a[0].v).err ? 1 : 0));
+    bi(
+      "perror",
+      V,
+      [ccp],
+      (a) => (fout(FB + 512, S(a[0])), fout(FB + 512, bytes(": " + (ERR[LD.i4(errnoP)] || "Success") + "\n")), 0),
+    );
     bi("fwrite", Z, [cvp, Z, Z, FL], (a) => {
       const n = N(a[1].v * a[2].v);
-      if (n) fout(a[3].v, getBytes(a[0].v, n).d);
-      return a[2].v;
+      return !n || fout(a[3].v, getBytes(a[0].v, n).d) ? a[2].v : 0n;
     });
+    /* n bytes were asked for at p, and b is what came */
+    const arrive = (what, p, n, b) => {
+      allow(what, p, n, b.length);
+      if (!b.length) return;
+      room(p, b.length);
+      putBytes(p, { d: b, s: new Uint8Array(b.length).fill(1) });
+    };
     bi("fread", Z, [vp, Z, Z, FL], (a) => {
       const z = N(a[1].v),
         n = z * N(a[2].v),
         b = take(a[3].v, n);
-      if (b.length) putBytes(a[0].v, { d: b, s: new Uint8Array(b.length).fill(1) });
+      arrive("fread", a[0].v, n, b);
       return big(z ? Math.floor(b.length / z) : 0);
     });
     bi("write", T.long, [I, cvp, Z], (a) => {
       const n = N(a[2].v),
         h = fhs[a[0].v];
       if (!h || (a[0].v && !h.std && !h.w)) return big(fail(9));
-      if (n) a[0].v && !h.std ? fout(FB + 256 * a[0].v, getBytes(a[1].v, n).d) : write(getBytes(a[1].v, n).d);
+      if (n) h.w ? fout(FB + 256 * a[0].v, getBytes(a[1].v, n).d) : write(getBytes(a[1].v, n).d); // writing to 0 also reaches the terminal
       return a[2].v;
     });
     bi("read", T.long, [I, vp, Z], (a) => {
@@ -5117,15 +7030,16 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const h = fhs[a[0].v];
         if (!h?.r) return big(fail(9));
         const b = take(FB + 256 * a[0].v, N(a[2].v));
-        if (b.length) putBytes(a[1].v, { d: b, s: new Uint8Array(b.length).fill(1) });
+        arrive("read", a[1].v, N(a[2].v), b);
         return big(b.length);
       }
       if (a[0].v < 0) return big(fail(9)); // reading from 1 or 2 also reaches the keyboard, as in a terminal
-      const h = fhs[0],
-        nl = h.f.d.indexOf(10, h.p),
+      const h = fhs[0];
+      if (!h) return big(fail(9));
+      const nl = h.f.d.indexOf(10, h.p),
         rest = (nl < 0 ? h.f.n : nl + 1) - h.p; // like a keyboard, read() gives one line at a time
       const b = take(FB, rest > 0 ? Math.min(N(a[2].v), rest) : N(a[2].v));
-      if (b.length) putBytes(a[1].v, { d: b, s: new Uint8Array(b.length).fill(1) });
+      arrive("read", a[1].v, N(a[2].v), b);
       return big(b.length);
     });
     bi("getpid", I, [], () => 4242);
@@ -5164,15 +7078,36 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     for (const n of ["execv", "execvp"]) bi(n, I, [ccp, ptr(cp)], vexec(n));
     for (const n of ["execl", "execlp", "execle"]) bi(n, I, [ccp, ccp], lexec(n), 1);
     bi("malloc", vp, [Z], (a) => malloc(N(a[0].v)));
-    bi("calloc", vp, [Z, Z], (a) => {
-      const n = N(a[0].v * a[1].v),
-        p = malloc(n);
-      if (p) zero(p, n);
-      return p;
-    });
+    bi("calloc", vp, [Z, Z], (a) => calloc(N(a[0].v * a[1].v)));
     bi("realloc", vp, [vp, Z], (a) => realloc(a[0].v, N(a[1].v)));
     bi("free", V, [vp], (a) => (free(a[0].v), 0));
-    bi("aligned_alloc", vp, [Z, Z], (a) => malloc(N(a[1].v)));
+    for (const n of ["aligned_alloc", "memalign"]) bi(n, vp, [Z, Z], (a) => aligned8(N(a[0].v), N(a[1].v)));
+    bi("valloc", vp, [Z], (a) => aligned8(4096, N(a[0].v)));
+    /* memory at the end of the heap, straight from the system */
+    const NOWHERE = 18446744073709551615n;
+    bi("sbrk", vp, [T.long], (a) => {
+      const n = N(a[0].v),
+        p = MEM.sbrk(n);
+      if (!p) return (nomem(), NOWHERE);
+      if (n > 0) {
+        HEAP.k.fill(1, p - HEAP.b, p - HEAP.b + n);
+        zero(p, n);
+        const b = blocks.findLast((b) => b.map === "sbrk" && !b.st && b.p + b.n === p);
+        if (b) b.n += n;
+        else blocks.push({ id: blocks.length, p, n, st: 0, sz: n, map: "sbrk" });
+      } else if (n < 0)
+        for (const b of blocks) {
+          if (b.map !== "sbrk" || b.st || b.p + b.n <= p + n) continue;
+          b.n = p + n - b.p;
+          if (b.n <= 0) b.st = 2;
+        }
+      return p;
+    });
+    bi("brk", I, [vp], (a) => (BI.sbrk.f([{ v: big(a[0].v - MEM.sbrk(0)) }]) === NOWHERE ? -1 : 0));
+    bi("malloc_usable_size", Z, [vp], (a) => {
+      if (!a[0].v) return 0n;
+      return big(heapDo(() => PT.usable(a[0].v), a[0].v));
+    });
     bi("alloca", vp, [Z], (a) => {
       if (!pushBy(N(a[0].v))) throw new Fault("SIGSEGV", "Stack overflow.");
       return SP;
@@ -5182,7 +7117,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       goodbye();
       throw new Exit(a[0].v & 255);
     });
-    bi("_exit", V, [I], (a) => {
+    for (const n of ["_exit", "_Exit"])
+      bi(n, V, [I], (a) => {
+        throw new Exit(a[0].v & 255);
+      });
+    const quick = [];
+    bi("at_quick_exit", I, [ptr({ k: "func", s: 1, al: 1, r: V, ps: [], va: false })], (a) => (quick.push(a[0].v), 0));
+    bi("quick_exit", V, [I], (a) => {
+      while (quick.length) callCb(quick.pop(), []);
       throw new Exit(a[0].v & 255);
     });
     bi("abort", V, [], () => {
@@ -5191,43 +7133,35 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     bi("__assert_fail", V, [ccp, I], (a) => {
       throw new Fault("SIGABRT", `Assertion failed: ${latin(S(a[0]))}`);
     });
-    bi("getenv", cp, [ccp], () => 0);
-    bi("atoi", I, [ccp], (a) => N(big.asIntN(32, toInt(latin(S(a[0])), 10).v)));
-    for (const n of ["atol", "atoll"]) bi(n, T.long, [ccp], (a) => big.asIntN(64, toInt(latin(S(a[0])), 10).v));
-    const flt = (s) => /^\s*[-+]?(\d+\.?\d*([eE][-+]?\d+)?|\.\d+([eE][-+]?\d+)?|inf(inity)?|nan)/i.exec(s),
-      toF = (m) => {
-        const s = m[0].trim();
-        return /inf/i.test(s) ? (s[0] === "-" ? -Infinity : Infinity) : Number(s);
-      };
+    bi("atoi", I, [ccp], (a) => N(big.asIntN(32, fit64(toInt(latin(S(a[0])), 10).v))));
+    for (const n of ["atol", "atoll"]) bi(n, T.long, [ccp], (a) => fit64(toInt(latin(S(a[0])), 10).v));
     bi("atof", D, [ccp], (a) => {
       const m = flt(latin(S(a[0])));
       return m ? toF(m) : 0;
     });
-    bi("strtod", D, [ccp, ptr(cp)], (a) => {
-      const m = flt(latin(S(a[0])));
-      if (a[1].v) SV.p(a[1].v, a[0].v + (m ? m[0].length : 0));
-      return m ? toF(m) : 0;
-    });
+    for (const [n, t] of [
+      ["strtod", D],
+      ["strtof", T.float],
+      ["strtold", T.ldouble],
+    ])
+      bi(n, t, [ccp, ptr(cp)], (a) => {
+        const m = flt(latin(S(a[0])));
+        if (a[1].v) SV.p(a[1].v, a[0].v + (m ? m[0].length : 0));
+        const v = m ? toF(m) : 0;
+        return t === T.float ? Math.fround(v) : v;
+      });
     for (const [n, t, u] of [
       ["strtol", T.long],
       ["strtoll", T.llong],
       ["strtoul", Z, 1],
       ["strtoull", T.ullong, 1],
+      ["strtoimax", T.long],
+      ["strtoumax", Z, 1],
     ])
       bi(n, t, [ccp, ptr(cp), I], (a) => {
-        let { v, n } = toInt(latin(S(a[0])), a[2].v);
+        const { v, n } = toInt(latin(S(a[0])), a[2].v);
         if (a[1].v) SV.p(a[1].v, a[0].v + n);
-        const hi = u ? (1n << 64n) - 1n : (1n << 63n) - 1n,
-          lo = u ? -hi : -(1n << 63n);
-        if (v > hi) {
-          v = hi;
-          SV.i4(errnoP, 34);
-        }
-        if (v < lo) {
-          v = u ? hi : lo;
-          SV.i4(errnoP, 34);
-        }
-        return u ? big.asUintN(64, v) : v;
+        return fit64(v, u);
       });
     bi("rand", I, [], rand);
     bi("random", T.long, [], () => BigInt(rand()));
@@ -5236,6 +7170,12 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     bi("abs", I, [I], (a) => Math.abs(a[0].v) | 0);
     for (const n of ["labs", "llabs"]) bi(n, T.long, [T.long], (a) => (a[0].v < 0n ? big.asIntN(64, -a[0].v) : a[0].v));
     bi("qsort", V, [vp, Z, Z, cb], (a) => (msort(a[0].v, N(a[1].v), N(a[2].v), a[3].v), 0));
+    bi(
+      "qsort_r",
+      V,
+      [vp, Z, Z, ptr({ k: "func", s: 1, al: 1, r: I, ps: [{ t: cvp }, { t: cvp }, { t: vp }], va: false }), vp],
+      (a) => (msort(a[0].v, N(a[1].v), N(a[2].v), a[3].v, [a[4].v]), 0),
+    );
     bi("bsearch", vp, [cvp, cvp, Z, Z, cb], (a) => {
       let l = 0,
         h = N(a[2].v);
@@ -5257,7 +7197,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       while (n < m && LD.u1(a[0].v + n)) n++;
       return big(n);
     });
-    bi("strcpy", cp, [cp, ccp], (a) => copy(a[0].v, a[1].v, S(a[1]).length + 1, true));
+    bi("strcpy", cp, [cp, ccp], (a) => {
+      const n = S(a[1]).length + 1;
+      apart("strcpy", a[0].v, a[1].v, n);
+      return copy(a[0].v, a[1].v, n, true);
+    });
     bi("stpcpy", cp, [cp, ccp], (a) => {
       const n = S(a[1]).length;
       copy(a[0].v, a[1].v, n + 1, true);
@@ -5356,6 +7300,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       16: "Device or resource busy",
       17: "File exists",
       20: "Not a directory",
+      25: "Inappropriate ioctl for device",
+      39: "Directory not empty",
       21: "Is a directory",
       22: "Invalid argument",
       24: "Too many open files",
@@ -5366,7 +7312,21 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       34: "Numerical result out of range",
     };
     bi("strerror", cp, [I], (a) => strAlloc([...bytes(ERR[a[0].v] || "Unknown error " + a[0].v)]));
-    for (const n of ["memcpy", "memmove"]) bi(n, vp, [vp, cvp, Z], (a) => copy(a[0].v, a[1].v, N(a[2].v)));
+    /* memcpy and strcpy may copy in any order, so real ones garble texts that overlap */
+    const apart = (n, d, s, k) => {
+      if (k && typeof d === "number" && typeof s === "number" && d !== s && d < s + k && s < d + k)
+        note(
+          `${n} was given two areas that overlap, which gives a different result on different machines. ${/^mem/.test(n) ? "Use memmove" : "Use memmove with the length"} when they can overlap.`,
+          "overlap",
+        );
+    };
+    bi(
+      "memcpy",
+      vp,
+      [vp, cvp, Z],
+      (a) => (apart("memcpy", a[0].v, a[1].v, N(a[2].v)), copy(a[0].v, a[1].v, N(a[2].v))),
+    );
+    bi("memmove", vp, [vp, cvp, Z], (a) => copy(a[0].v, a[1].v, N(a[2].v)));
     bi("memset", vp, [vp, I, Z], (a) => {
       const n = N(a[2].v);
       if (n) {
@@ -5379,6 +7339,345 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       return a[0].v;
     });
     bi("bzero", V, [vp, Z], (a) => (zero(a[0].v, N(a[1].v)), 0));
+    BI.strcoll = BI.strcmp;
+    BI.isascii = { r: I, ps: [I], f: (a) => (a[0].v >= 0 && a[0].v < 128 ? 1 : 0) };
+    BI.toascii = { r: I, ps: [I], f: (a) => a[0].v & 127 };
+    BI.imaxabs = BI.llabs;
+    bi("strxfrm", Z, [cp, ccp, Z], (a) => {
+      const b = S(a[1]);
+      if (a[2].v) snp(a[0].v, N(a[2].v), b);
+      return big(b.length);
+    });
+    bi("strlcpy", Z, [cp, ccp, Z], (a) => big(snp(a[0].v, N(a[2].v), S(a[1]))));
+    bi("strlcat", Z, [cp, ccp, Z], (a) => {
+      const n = Math.min(S(a[0]).length, N(a[2].v));
+      return big(n + snp(a[0].v + n, N(a[2].v) - n, S(a[1])));
+    });
+    bi("stpncpy", cp, [cp, ccp, Z], (a) => (BI.strncpy.f(a), a[0].v + Math.min(S(a[1]).length, N(a[2].v))));
+    bi("strchrnul", cp, [ccp, I], (a) => BI.strchr.f(a) || a[0].v + S(a[0]).length);
+    bi("strcasestr", cp, [ccp, ccp], (a) => {
+      const k = latin(S(a[0]))
+        .toLowerCase()
+        .indexOf(latin(S(a[1])).toLowerCase());
+      return k < 0 ? 0 : a[0].v + k;
+    });
+    bi("strsep", cp, [ptr(cp), ccp], (a) => {
+      const p = LD.p(a[0].v);
+      if (!p) return 0;
+      const h = new Set(S(a[1]));
+      let q = p;
+      while (LD.u1(q) && !h.has(LD.u1(q))) q++;
+      if (LD.u1(q)) {
+        SV.u1(q, 0);
+        SV.p(a[0].v, q + 1);
+      } else SV.p(a[0].v, 0);
+      return p;
+    });
+    bi("memmem", vp, [cvp, Z, cvp, Z], (a) => {
+      const k = latin(getBytes(a[0].v, N(a[1].v)).d).indexOf(latin(getBytes(a[2].v, N(a[3].v)).d));
+      return k < 0 ? 0 : a[0].v + k;
+    });
+    bi("memrchr", vp, [cvp, I, Z], (a) => {
+      for (let k = N(a[2].v) - 1; k >= 0; k--) if (LD.u1(a[0].v + k) === (a[1].v & 255)) return a[0].v + k;
+      return 0;
+    });
+    const SIGS = {
+      1: "Hangup",
+      2: "Interrupt",
+      3: "Quit",
+      4: "Illegal instruction",
+      5: "Trace/breakpoint trap",
+      6: "Aborted",
+      7: "Bus error",
+      8: "Floating point exception",
+      9: "Killed",
+      10: "User defined signal 1",
+      11: "Segmentation fault",
+      12: "User defined signal 2",
+      13: "Broken pipe",
+      14: "Alarm clock",
+      15: "Terminated",
+      17: "Child exited",
+      18: "Continued",
+      19: "Stopped (signal)",
+      20: "Stopped",
+    };
+    bi("strsignal", cp, [I], (a) => strAlloc([...bytes(SIGS[a[0].v] || "Unknown signal " + a[0].v)]));
+    bi("basename", cp, [cp], (a) => {
+      const s = a[0].v ? latin(S(a[0])) : "";
+      if (!s) return strAlloc([46]);
+      const e = s.replace(/\/+$/, "").length;
+      if (!e) return a[0].v + s.length - 1;
+      if (e < s.length) SV.u1(a[0].v + e, 0);
+      return a[0].v + s.slice(0, e).lastIndexOf("/") + 1;
+    });
+    bi("dirname", cp, [cp], (a) => {
+      const s = a[0].v ? latin(S(a[0])) : "",
+        m = /^(.*?)\/+[^/]*\/*$/.exec(s.replace(/(.)\/+$/, "$1"));
+      if (!m) return strAlloc([46]);
+      SV.u1(a[0].v + (m[1].length || 1), 0);
+      return a[0].v;
+    });
+
+    /* the environment: a few variables that most systems have, and those that the program sets */
+    const env = new Map(
+        Object.entries({
+          HOME: "/home/user",
+          USER: "user",
+          PATH: "/usr/local/bin:/usr/bin:/bin",
+          SHELL: "/bin/bash",
+          TERM: "xterm-256color",
+          LANG: "C.UTF-8",
+        }),
+      ),
+      envAt = new Map(), // where the text of each one is
+      setEnv = (n, v, over) => {
+        if (!n || n.includes("=")) return fail(22);
+        if (over || !env.has(n)) {
+          env.set(n, v);
+          envAt.delete(n);
+        }
+        return 0;
+      };
+    bi("getenv", cp, [ccp], (a) => {
+      const n = latin(S(a[0]));
+      if (!env.has(n)) return 0;
+      if (!envAt.has(n)) {
+        const b = bytes(env.get(n)),
+          p = dataAlloc(b.length + 1, 1);
+        wstr(p, b);
+        envAt.set(n, p);
+      }
+      return envAt.get(n);
+    });
+    bi("setenv", I, [ccp, ccp, I], (a) => setEnv(latin(S(a[0])), latin(S(a[1])), a[2].v));
+    bi("unsetenv", I, [ccp], (a) => (env.delete(latin(S(a[0]))), 0));
+    bi("putenv", I, [cp], (a) => {
+      const s = latin(S(a[0])),
+        k = s.indexOf("=");
+      return k < 0 ? (env.delete(s), 0) : setEnv(s.slice(0, k), s.slice(k + 1), 1);
+    });
+
+    /* random numbers that are the same as glibc's */
+    bi("rand_r", I, [ptr(T.uint)], (a) => {
+      let x = LD.u4(a[0].v),
+        r = 0;
+      for (const m of [2048, 1024, 1024]) {
+        x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+        r = (r << 10) ^ (Math.floor(x / 65536) % m);
+      }
+      SV.u4(a[0].v, x);
+      return r;
+    });
+    let x48 = 0n;
+    const next48 = () => (x48 = (x48 * 0x5deece66dn + 11n) & 0xffffffffffffn);
+    bi("srand48", V, [T.long], (a) => ((x48 = (big.asUintN(32, a[0].v) << 16n) + 0x330en), 0));
+    bi("drand48", D, [], () => N(next48()) / 2 ** 48);
+    bi("lrand48", T.long, [], () => next48() >> 17n);
+    bi("mrand48", T.long, [], () => big.asIntN(32, next48() >> 16n));
+
+    /* directories and what is known about a file */
+    const now0 = () => big(clockNow()),
+      fill = (p, n) => {
+        const dir = dirs.has(n) || n?.dir,
+          f = typeof n === "string" ? disk.get(n) : n.f;
+        if (!dir && !f && !n.std && !n.keys) return fail(2);
+        zero(p, 144);
+        const size = dir ? 4096 : f && !n.keys ? f.n : 0;
+        SV.u8(p + 8, dir ? 2n : 1000n + big([...disk.values()].indexOf(f) + 1));
+        SV.u8(p + 16, dir ? 2n : 1n);
+        SV.u4(p + 24, dir ? 0o40755 : n.std || n.keys ? 0o20620 : n.pipe ? 0o10600 : f.mode || 0o100644);
+        SV.u4(p + 28, 1000);
+        SV.u4(p + 32, 1000);
+        SV.i8(p + 48, big(size));
+        SV.i8(p + 56, 4096n);
+        SV.i8(p + 64, big(Math.ceil(size / 4096) * 8));
+        for (const o of [72, 88, 104]) SV.i8(p + o, now0());
+        return 0;
+      };
+    for (const n of ["stat", "lstat"]) bi(n, I, [ccp, vp], (a) => fill(a[1].v, where(S(a[0]))));
+    bi("fstat", I, [I, vp], (a) => (fhs[a[0].v] ? fill(a[1].v, fhs[a[0].v]) : fail(9)));
+    bi("mkdir", I, [ccp, T.uint], (a) => {
+      const n = where(S(a[0]));
+      if (dirs.has(n) || disk.has(n)) return fail(17);
+      if (!dirs.has(up(n))) return fail(2);
+      dirs.add(n);
+      return 0;
+    });
+    bi("chmod", I, [ccp, T.uint], (a) => {
+      const f = disk.get(where(S(a[0])));
+      if (f) f.mode = 0o100000 | a[1].v;
+      return f || dirs.has(where(S(a[0]))) ? 0 : fail(2);
+    });
+    bi("umask", T.uint, [T.uint], () => 0o22);
+    bi("chdir", I, [ccp], (a) => {
+      const n = where(S(a[0]));
+      if (!dirs.has(n)) return fail(disk.has(n) ? 20 : 2);
+      cwd = n;
+      return 0;
+    });
+    bi("getcwd", cp, [cp, Z], (a) => {
+      const b = bytes(cwd);
+      if (a[0].v && a[1].v <= b.length) return (fail(34), 0);
+      const p = a[0].v || malloc(Math.max(N(a[1].v), b.length + 1));
+      wstr(p, b);
+      return p;
+    });
+    bi("ftruncate", I, [I, T.long], (a) => {
+      const h = fhs[a[0].v],
+        n = N(a[1].v);
+      if (!h?.w || !h.f) return fail(h ? 22 : 9);
+      const d = new Uint8Array(Math.max(64, n));
+      d.set(h.f.d.subarray(0, Math.min(h.f.n, n)));
+      h.f.d = d;
+      h.f.n = n;
+      return 0;
+    });
+    bi("fsync", I, [I], (a) => (fhs[a[0].v] ? 0 : fail(9)));
+    bi("sysconf", T.long, [I], (a) => ({ 30: 4096n, 84: 1n, 83: 1n, 4: 1024n, 2: 100n })[a[0].v] ?? -1n);
+    bi("gethostname", I, [cp, Z], (a) => (snp(a[0].v, N(a[1].v), bytes("stepframe")), 0));
+    bi("ttyname", cp, [I], (a) => (a[0].v >= 0 && a[0].v < 3 ? strAlloc([...bytes("/dev/pts/0")]) : (fail(25), 0)));
+    bi("pipe", I, [ptr(I)], (a) => {
+      const f = { d: new Uint8Array(64), n: 0 },
+        r = slotFor({ f, p: 0, r: true, pipe: 1 }),
+        w = slotFor({ f, p: 0, w: true, a: true, pipe: 1 });
+      SV.i4(a[0].v, r);
+      SV.i4(a[0].v + 4, w);
+      return 0;
+    });
+    const DB = 0x7ffff7e20000,
+      open_ = []; // the directories being read
+    let entry = 0; // where readdir puts what it found
+    const listing = (p) => {
+      const l = open_[(p - DB) / 256];
+      if (!l)
+        throw new Fault(
+          "SIGSEGV",
+          p
+            ? "This DIR pointer is not valid. It was closed or never opened."
+            : "This DIR pointer is NULL. opendir failed or was never checked.",
+        );
+      return l;
+    };
+    bi("opendir", vp, [ccp], (a) => {
+      const n = where(S(a[0]));
+      if (!dirs.has(n)) return (fail(disk.has(n) ? 20 : 2), 0);
+      const names = [...dirs, ...disk.keys()].filter((x) => x !== n && up(x) === n);
+      open_.push({
+        i: 0,
+        l: [".", "..", ...names.map((x) => x.slice(x.lastIndexOf("/") + 1))],
+        dirs: new Set(names.filter((x) => dirs.has(x)).map((x) => x.slice(x.lastIndexOf("/") + 1))),
+      });
+      return DB + 256 * (open_.length - 1);
+    });
+    bi("readdir", vp, [vp], (a) => {
+      const l = listing(a[0].v);
+      if (l.i >= l.l.length) return 0;
+      entry ||= dataAlloc(280, 8);
+      const n = l.l[l.i++];
+      zero(entry, 280);
+      SV.u8(entry, big(1000 + l.i));
+      SV.i8(entry + 8, big(l.i));
+      SV.u2(entry + 16, 24 + ((n.length + 3) & ~7));
+      SV.u1(entry + 18, n[0] === "." || l.dirs.has(n) ? 4 : 8);
+      wstr(entry + 19, bytes(n));
+      return entry;
+    });
+    bi("rewinddir", V, [vp], (a) => ((listing(a[0].v).i = 0), 0));
+    bi("closedir", I, [vp], (a) => (listing(a[0].v), (open_[(a[0].v - DB) / 256] = null), 0));
+
+    bi("posix_memalign", I, [ptr(vp), Z, Z], (a) => {
+      const al = N(a[1].v);
+      if (al < 8 || al & (al - 1)) return 22;
+      const p = aligned8(al, N(a[2].v));
+      if (!p) return 12;
+      SV.p(a[0].v, p);
+      return 0;
+    });
+    bi("reallocarray", vp, [vp, Z, Z], (a) => realloc(a[0].v, N(a[1].v * a[2].v)));
+    bi("setlocale", cp, [I, ccp], (a) => (!a[1].v || /^(C|POSIX|)$/.test(latin(S(a[1]))) ? strAlloc([67]) : 0));
+    let lconv = 0;
+    bi("localeconv", vp, [], () => {
+      if (!lconv) {
+        lconv = dataAlloc(96, 8);
+        const none = strAlloc([]);
+        for (let k = 0; k < 10; k++) SV.p(lconv + 8 * k, k ? none : strAlloc([46]));
+        for (let k = 80; k < 94; k++) SV.u1(lconv + k, 127);
+      }
+      return lconv;
+    });
+    bi("timespec_get", I, [vp, I], (a) => {
+      SV.i8(a[0].v, now0());
+      SV.i8(a[0].v + 8, 0n);
+      return a[1].v;
+    });
+    bi("tzset", V, [], () => 0);
+    bi("strptime", cp, [ccp, ccp, vp], (a) => {
+      const s = latin(S(a[0])),
+        MON = "jan feb mar apr may jun jul aug sep oct nov dec".split(" "),
+        DAY = "sun mon tue wed thu fri sat".split(" ");
+      let k = 0,
+        pm = -1;
+      const num = (n, off, add = 0) => {
+          const m = new RegExp(`^\\s*(\\d{1,${n}})`).exec(s.slice(k));
+          if (!m) return false;
+          k += m[0].length;
+          SV.i4(a[2].v + off, +m[1] + add);
+          return true;
+        },
+        word = (list, off) => {
+          const m = /^[a-z]+/i.exec(s.slice(k)),
+            i = m ? list.indexOf(m[0].slice(0, 3).toLowerCase()) : -1;
+          if (i < 0) return false;
+          k += m[0].length;
+          SV.i4(a[2].v + off, i);
+          return true;
+        };
+      const f = latin(S(a[1]))
+        .replace(/%T/g, "%H:%M:%S")
+        .replace(/%D/g, "%m/%d/%y")
+        .replace(/%F/g, "%Y-%m-%d")
+        .replace(/%R/g, "%H:%M");
+      for (let i = 0; i < f.length; i++) {
+        if (ws(f.charCodeAt(i))) {
+          while (ws(s.charCodeAt(k))) k++;
+          continue;
+        }
+        if (f[i] !== "%") {
+          if (s[k++] !== f[i]) return 0;
+          continue;
+        }
+        const c = f[++i],
+          ok = {
+            Y: () => num(4, 20, -1900),
+            m: () => num(2, 16, -1),
+            d: () => num(2, 12),
+            e: () => num(2, 12),
+            H: () => num(2, 8),
+            I: () => num(2, 8),
+            M: () => num(2, 4),
+            S: () => num(2, 0),
+            j: () => num(3, 28, -1),
+            y: () => num(2, 20) && (LD.i4(a[2].v + 20) < 69 && SV.i4(a[2].v + 20, LD.i4(a[2].v + 20) + 100), true),
+            b: () => word(MON, 16),
+            B: () => word(MON, 16),
+            h: () => word(MON, 16),
+            a: () => word(DAY, 24),
+            A: () => word(DAY, 24),
+            p: () => {
+              const m = /^[ap]m/i.exec(s.slice(k));
+              if (!m) return false;
+              k += 2;
+              pm = /p/i.test(m[0]) ? 1 : 0;
+              return true;
+            },
+            "%": () => s[k++] === "%",
+          }[c];
+        if (!ok || !ok()) return 0;
+      }
+      if (pm >= 0) SV.i4(a[2].v + 8, (LD.i4(a[2].v + 8) % 12) + 12 * pm);
+      return a[0].v + k;
+    });
     bi("memchr", vp, [cvp, I, Z], (a) => {
       for (let k = 0, n = N(a[2].v); k < n; k++) if (LD.u1(a[0].v + k) === (a[1].v & 255)) return a[0].v + k;
       return 0;
@@ -5414,16 +7713,192 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         exp2: (x) => 2 ** x,
         pow: (x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y),
         fmod: (x, y) => x % y,
-        fmin: Math.min,
-        fmax: Math.max,
+        fmin: (x, y) => (x !== x ? y : y !== y || x < y ? x : y),
+        fmax: (x, y) => (x !== x ? y : y !== y || x > y ? x : y),
       };
-    for (const n of "sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 pow sqrt cbrt hypot floor ceil copysign round trunc fabs fmod fmin fmax rint nearbyint".split(
+    /* erf and gamma, which JavaScript does not have */
+    const SQPI = Math.sqrt(Math.PI),
+      erfc = (x) => {
+        if (x < 2) return 1 - erf(x);
+        if (x > 27.3) return 0;
+        let t = x; // a continued fraction, from the far end
+        for (let k = 160; k > 0; k--) t = x + k / 2 / t;
+        return Math.exp(-x * x) / SQPI / t;
+      },
+      erf = (x) => {
+        if (x < 0) return -erf(-x);
+        if (x > 6) return 1;
+        if (x >= 2) return 1 - erfc(x);
+        let t = x,
+          r = x;
+        for (let k = 1; k < 90 && Math.abs(t) > 1e-18 * r; k++) {
+          t *= (2 * x * x) / (2 * k + 1);
+          r += t;
+        }
+        return (2 / SQPI) * Math.exp(-x * x) * r;
+      },
+      LG = [
+        0.99999999999999709182, 57.156235665862923517, -59.597960355475491248, 14.136097974741747174,
+        -0.49191381609762019978, 0.33994649984811888699e-4, 0.46523628927048575665e-4, -0.98374475304879564677e-4,
+        0.15808870322491248884e-3, -0.21026444172410488319e-3, 0.2174396181152126432e-3, -0.16431810653676389022e-3,
+        0.84418223983852743293e-4, -0.2619083840158140867e-4, 0.36899182659531624704e-5,
+      ],
+      lgamma = (x) => {
+        if (x === Infinity || x === -Infinity) return Infinity;
+        if (x <= 0 && x % 1 === 0) return Infinity;
+        if (x < 0.5) return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - lgamma(1 - x);
+        if (x === 1 || x === 2) return 0;
+        x -= 1;
+        let a = LG[0];
+        for (let k = 1; k < 15; k++) a += LG[k] / (x + k);
+        const t = x + 607 / 128 + 0.5;
+        return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+      },
+      tgamma = (x) => {
+        if (x === Infinity) return x;
+        if (x === 0) return 1 / x;
+        if (x < 0 && x % 1 === 0) return NaN;
+        if (x > 171.7) return Infinity;
+        if (x % 1 === 0) {
+          let r = 1;
+          for (let k = 2; k < x; k++) r *= k;
+          return r;
+        }
+        if (x < 0.5) return Math.PI / (Math.sin(Math.PI * x) * tgamma(1 - x));
+        x -= 1;
+        let a = LG[0];
+        for (let k = 1; k < 15; k++) a += LG[k] / (x + k);
+        const t = x + 607 / 128 + 0.5;
+        return Math.sqrt(2 * Math.PI) * t ** (x / 2 + 0.25) * Math.exp(-t) * t ** (x / 2 + 0.25) * a;
+      },
+      /* a double as [whole number, power of two] */
+      parts = (x) => {
+        const d = new DataView(new ArrayBuffer(8));
+        d.setFloat64(0, x);
+        const b = d.getBigUint64(0),
+          e = Number((b >> 52n) & 2047n),
+          m = (b & 0xfffffffffffffn) | (e ? 1n << 52n : 0n);
+        return [b >> 63n ? -m : m, (e || 1) - 1075];
+      },
+      scale = (x, n) => {
+        for (; n > 1000; n -= 1000) x *= 2 ** 1000;
+        for (; n < -1000; n += 1000) x *= 2 ** -1000;
+        return x * 2 ** n;
+      },
+      frexp = (x) => {
+        if (!x || !isFinite(x)) return [x, 0];
+        let e = Math.max(-1023, Math.floor(Math.log2(Math.abs(x))) + 1),
+          m = scale(x, -e);
+        while (Math.abs(m) < 0.5) ((m *= 2), e--);
+        while (Math.abs(m) >= 1) ((m /= 2), e++);
+        return [m, e];
+      },
+      remainder = (x, y) => {
+        if (!y || !isFinite(x) || x !== x || y !== y) return NaN;
+        if (!isFinite(y)) return x;
+        const b = Math.abs(y);
+        let r = Math.abs(x) % (2 * b);
+        if (r > b || (r === b && 2 * b !== Infinity)) r -= 2 * b;
+        if (r > b / 2) r -= b;
+        else if (r < -b / 2) r += b;
+        return x < 0 || Object.is(x, -0) ? -r : r;
+      },
+      fma = (x, y, z) => {
+        if (!isFinite(x) || !isFinite(y) || !isFinite(z) || !x || !y) return x * y + z;
+        const [a, i] = parts(x),
+          [b, j] = parts(y),
+          [c, k] = parts(z),
+          e = Math.min(i + j, k),
+          sum = ((a * b) << BigInt(i + j - e)) + (c << BigInt(k - e));
+        return sum ? scale(Number(sum), e) : x * y + z;
+      },
+      nextafter = (x, y, wide) => {
+        if (x !== x || y !== y) return NaN;
+        if (x === y) return y;
+        const d = new DataView(new ArrayBuffer(8)),
+          up = y > x;
+        if (!wide) {
+          if (!x) return up ? 2 ** -149 : -(2 ** -149);
+          d.setFloat32(0, x);
+          d.setInt32(0, d.getInt32(0) + (up === x > 0 ? 1 : -1));
+          return d.getFloat32(0);
+        }
+        if (!x) return up ? Number.MIN_VALUE : -Number.MIN_VALUE;
+        d.setFloat64(0, x);
+        d.setBigInt64(0, d.getBigInt64(0) + (up === x > 0 ? 1n : -1n));
+        return d.getFloat64(0);
+      };
+    Object.assign(M, {
+      erf,
+      erfc,
+      lgamma,
+      tgamma,
+      remainder,
+      fdim: (x, y) => (x !== x || y !== y ? NaN : x > y ? x - y : 0),
+      logb: (x) => (x !== x ? x : x ? (isFinite(x) ? frexp(x)[1] - 1 : Math.abs(x)) : -Infinity),
+    });
+    /* Every function of <math.h> comes three times: for double, float and long double. A long double is worked out as a double. */
+    const three = (n, r, ps, f) => {
+      for (const [x, t] of [
+        ["", D],
+        ["f", T.float],
+        ["l", T.ldouble],
+      ]) {
+        const as = (p) => (p === D ? t : p?.k === "ptr" && p.t === D ? ptr(t) : p);
+        bi(n + x, as(r), ps.map(as), (a) => {
+          const v = f(a, t);
+          return r === D && t === T.float ? Math.fround(v) : v;
+        });
+      }
+    };
+    const put8 = (p, t, v) => (t === T.float ? SV.f4(p, Math.fround(v)) : t === D ? SV.f8(p, v) : SV.f16(p, v)),
+      range = (r, x) => {
+        if ((!isFinite(r) && isFinite(x)) || (!r && x)) SV.i4(errnoP, 34);
+        return r;
+      };
+    three("frexp", D, [D, ptr(I)], (a) => {
+      const [m, e] = frexp(a[0].v);
+      SV.i4(a[1].v, e);
+      return m;
+    });
+    three("modf", D, [D, ptr(D)], (a, t) => {
+      const x = a[0].v,
+        w = Math.trunc(x);
+      put8(a[1].v, t, w);
+      if (x !== x) return x;
+      return isFinite(x) ? (x - w === 0 ? M.copysign(0, x) : x - w) : M.copysign(0, x);
+    });
+    for (const n of ["ldexp", "scalbn"]) three(n, D, [D, I], (a) => range(scale(a[0].v, a[1].v), a[0].v));
+    three("scalbln", D, [D, T.long], (a) => range(scale(a[0].v, N(a[1].v)), a[0].v));
+    three("ilogb", I, [D], (a) =>
+      !a[0].v || a[0].v !== a[0].v ? -2147483648 : isFinite(a[0].v) ? frexp(a[0].v)[1] - 1 : 2147483647,
+    );
+    three("fma", D, [D, D, D], (a) => fma(a[0].v, a[1].v, a[2].v));
+    three("remquo", D, [D, D, ptr(I)], (a) => {
+      const r = remainder(a[0].v, a[1].v),
+        q = Math.round((a[0].v - r) / a[1].v);
+      SV.i4(a[2].v, isFinite(q) ? q % 8 : 0);
+      return r;
+    });
+    three("nextafter", D, [D, D], (a, t) => nextafter(a[0].v, a[1].v, t !== T.float));
+    three("nexttoward", D, [D, T.ldouble], (a, t) => nextafter(a[0].v, a[1].v, t !== T.float));
+    three("nan", D, [ccp], () => NaN);
+    for (const [n, f] of [
+      ["round", (x) => M.round(x)],
+      ["rint", even],
+    ])
+      for (const l of ["l", "ll"])
+        three(l + n, T.long, [D], (a) => (isFinite(a[0].v) ? big.asIntN(64, big(f(a[0].v))) : -(1n << 63n)));
+    for (const n of "sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 pow sqrt cbrt hypot floor ceil copysign round trunc fabs fmod fmin fmax rint nearbyint acosh asinh atanh expm1 log1p erf erfc lgamma tgamma remainder fdim logb".split(
       " ",
     )) {
       const calc = M[n] || Math[n],
-        two = /^(atan2|pow|hypot|fmod|fmin|fmax|copysign)$/.test(n),
+        two = /^(atan2|pow|hypot|fmod|fmin|fmax|copysign|remainder|fdim)$/.test(n),
         /* errno: a value the function has no result for (EDOM), or a result too large or too small for the type (ERANGE) */
-        fails = /^(sin|cos|tan|asin|acos|sinh|cosh|exp2?|log|log2|log10|pow|sqrt|hypot|fmod)$/.test(n),
+        fails =
+          /^(sin|cos|tan|asin|acos|sinh|cosh|exp2?|log|log2|log10|pow|sqrt|hypot|fmod|acosh|atanh|expm1|log1p|erfc|[lt]gamma|remainder|fdim)$/.test(
+            n,
+          ),
         f = !fails
           ? calc
           : (x, y = 1, r32) => {
@@ -5434,7 +7909,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               } else if (
                 !isFinite(r)
                   ? isFinite(x) && isFinite(y)
-                  : !r && x && isFinite(x) && isFinite(y) && /^(exp2?|pow)$/.test(n)
+                  : !r && x && isFinite(x) && isFinite(y) && /^(exp2?|pow|erfc)$/.test(n)
               )
                 SV.i4(errnoP, 34);
               return r;
@@ -5446,8 +7921,13 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         two ? [T.float, T.float] : [T.float],
         two ? (a) => Math.fround(f(a[0].v, a[1].v, true)) : (a) => Math.fround(f(a[0].v, 1, true)),
       );
+      bi(
+        n + "l",
+        T.ldouble,
+        two ? [T.ldouble, T.ldouble] : [T.ldouble],
+        two ? (a) => f(a[0].v, a[1].v) : (a) => f(a[0].v),
+      );
     }
-    bi("lround", T.long, [D], (a) => big(M.round(a[0].v)));
     bi("isnan", I, [D], (a) => (a[0].v !== a[0].v ? 1 : 0));
     bi("isinf", I, [D], (a) => (a[0].v === Infinity ? 1 : a[0].v === -Infinity ? -1 : 0));
     bi("isfinite", I, [D], (a) => (isFinite(a[0].v) ? 1 : 0));
@@ -5751,10 +8231,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       },
       fail = (e) => (SV.i4(errnoP, e), -1),
       openFd = (path, fl) => {
-        const n = latin(path),
+        const n = where(path),
           way = fl & 3;
         let f = disk.get(n);
-        if (!f && !(fl & 64)) return fail(2);
+        if (dirs.has(n)) return way ? fail(21) : slotFor({ dir: n, f: { d: new Uint8Array(1), n: 0 }, p: 0 });
+        if (!f && (!(fl & 64) || !dirs.has(up(n)))) return fail(2);
         if (f && fl & 64 && fl & 128) return fail(17);
         if (!f || (fl & 512 && way)) disk.set(n, (f = { d: new Uint8Array(64), n: 0 }));
         return slotFor({ f, p: 0, r: way !== 1, w: way !== 0, a: !!(fl & 1024) });
@@ -5769,7 +8250,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     bi("lseek", T.long, [I, T.long, I], (a) => {
       const h = fhs[a[0].v];
       if (!h) return big(fail(9));
-      if (h.std || !a[0].v) return big(fail(29));
+      if (h.std || h.keys || h.pipe) return big(fail(29));
       const p = N(a[1].v) + [0, h.p, h.f.n][a[2].v];
       if (!(p >= 0)) return big(fail(22));
       h.p = p;
@@ -5784,10 +8265,9 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return a[1].v;
       });
     bi("isatty", I, [I], (a) => (a[0].v >= 0 && a[0].v < 3 ? 1 : 0));
-    bi("access", I, [ccp, I], (a) => (disk.has(latin(S(a[0]))) ? 0 : fail(2)));
-    bi("unlink", I, [ccp], (a) => (disk.delete(latin(S(a[0]))) ? 0 : fail(2)));
+    bi("access", I, [ccp, I], (a) => (disk.has(where(S(a[0]))) || dirs.has(where(S(a[0]))) ? 0 : fail(2)));
+    bi("unlink", I, [ccp], (a) => erase(S(a[0])));
     bi("getpagesize", I, [], () => 4096);
-    let mapTop = 0;
     bi("mmap", vp, [vp, Z, I, I, I, T.long], (a) => {
       const n = N(a[1].v),
         h = a[3].v & 32 ? null : fhs[a[4].v];
@@ -5796,12 +8276,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         return 18446744073709551615n; // MAP_FAILED
       }
       const size = Math.ceil(n / 4096) * 4096,
-        o = mapTop,
-        p = MAP.b + o;
-      mapTop += size + 4096;
-      grow(MAP, mapTop);
-      MAP.k.fill(1, o, o + size);
-      zero(p, size);
+        p = pages(size);
+      MAP.k.fill(1, p - MAP.b, p - MAP.b + size);
       if (h) {
         const b = h.f.d.slice(N(a[5].v), Math.min(h.f.n, N(a[5].v) + n));
         if (b.length) putBytes(p, { d: b, s: new Uint8Array(b.length).fill(1) });
@@ -5813,7 +8289,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       const b = blocks.find((b) => b.map && !b.st && b.p === a[0].v);
       if (!b) return fail(22);
       b.st = 1;
-      MAP.k.fill(4, b.p - MAP.b, b.p - MAP.b + b.n);
+      MEM.munmap(b.p);
       return 0;
     });
     bi("mprotect", I, [vp, Z, I], () => 0);
@@ -5842,6 +8318,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         },
       );
     };
+    lazy("localeconv", "lconv", [], BI.localeconv.f);
+    lazy("readdir", "dirent", [vp], BI.readdir.f);
     BI.div = pairOf("div_t", 4);
     BI.ldiv = pairOf("ldiv_t", 8);
     BI.lldiv = pairOf("lldiv_t", 8);
@@ -6029,6 +8507,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         if (args.length > b.ps.length && !b.va) throw new CErr(`too many arguments to function '${n}'`, tok);
         if (n in FMT) checkFmt(n, strs0(args), tok);
         if (n in SCN) checkScan(n, strs0(args), tok);
+        if (n in SIZED) sized(n, args, tok);
         const vs = args.map((a, k) => {
           if (k < b.ps.length) return assignable(a, b.ps[k], tok, `passing argument ${k + 1} of '${n}'`);
           if (a.t.k === "void" || isAgg(a.t))
@@ -6038,6 +8517,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const f = b.f;
         return {
           t: b.r,
+          gone: LEAVES.test(n),
+          mem: /^(m|c|re)alloc$/.test(n) ? args : null,
           v: () => {
             const q = new Array(vs.length);
             for (let k = q.length - 1; k >= 0; k--) q[k] = { t: vs[k].t, v: vs[k].v() };
@@ -6047,6 +8528,19 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       };
       return e;
     }
+    /* Which argument of these is a size. sizeof(p) there is the size of the pointer p when p is one of the other arguments. */
+    const SIZED = {
+      ...{ memset: 2, memcpy: 2, memmove: 2, memcmp: 2, strncpy: 2, strncat: 2, strncmp: 2, strlcpy: 2, strlcat: 2 },
+      ...{ snprintf: 1, fgets: 1, bzero: 1, fread: 1, fwrite: 1 },
+    };
+    const sized = (n, args, tok) => {
+      const z = args[SIZED[n]].szof;
+      if (z && args.some((a) => a.t.k === "ptr" && a.t.t.s !== 8 && words(...a.txt) === z))
+        hint(
+          `sizeof(${z}) is the size of the pointer, 8 bytes, not of what it points to. Pass the real size`,
+          toks[args[SIZED[n]].txt[0]] || tok,
+        );
+    };
     const strs0 = (args) =>
       args.map((a) => {
         if (a.c && a.t.k === "ptr" && a.t.t.s === 1) {
@@ -6170,7 +8664,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         },
         out: out.slice(0, Math.min(outN, 1 << 20)),
         echo,
-        warn: warns,
+        warn: told(),
       };
     };
   }

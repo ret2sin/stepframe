@@ -1682,6 +1682,29 @@ kbd {
     position: static;
   }
 }
+
+.chunksmode .dot { display: none; }
+.chunks { font: 13px/1.5 var(--mono); }
+.chunks .lists { margin-bottom: 14px; }
+.lrow { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; }
+.lname { color: var(--dim); min-width: 68px; flex: none; }
+.lbody { display: flex; flex-wrap: wrap; gap: 4px; }
+.pill { border: 1px solid var(--line); border-radius: 3px; padding: 0 6px; background: var(--pane); white-space: nowrap; }
+.clist { display: flex; flex-direction: column; gap: 3px; }
+.chunk { border: 1px solid var(--line); border-left: 4px solid var(--dim); border-radius: 3px; background: var(--pane); padding: 3px 8px; }
+.chunk.use { border-left-color: var(--ptr); }
+.chunk.free, .chunk.tc, .chunk.fast { border-left-color: var(--bad); }
+.chunk.top { border-left-color: var(--line); opacity: .8; }
+.chunk.map { border-left-color: var(--str); }
+.chunk.chg { background: var(--hl); }
+.chead { display: flex; justify-content: space-between; gap: 10px; }
+.caddr { color: var(--dim); }
+.ctag { color: var(--ink); }
+.chunk.free .ctag, .chunk.tc .ctag, .chunk.fast .ctag { color: var(--bad); }
+.cbody { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--dim); font-size: 12px; }
+.cfl { color: var(--str); }
+.cgap { color: var(--dim); font-size: 12px; text-align: center; padding: 2px; }
+.cnote { color: var(--dim); font-size: 12px; margin-top: 10px; max-width: 46ch; }
 </style>
 </head>
 <body>
@@ -1771,10 +1794,10 @@ kbd {
   <h3>Credits</h3>
   <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0), <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence) and <a href="https://github.com/numpy/numpy" target="_blank" rel="noopener">NumPy</a> (BSD licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
 </dialog>
-<script src="examples.js?v=ee3d8c2e9d"></script>
-<script src="layout.js?v=ee3d8c2e9d"></script>
-<script src="history.js?v=ee3d8c2e9d"></script>
-<script src="app.js?v=ee3d8c2e9d"></script>
-<script src="keys.js?v=ee3d8c2e9d"></script>
+<script src="examples.js?v=8bb05d270d"></script>
+<script src="layout.js?v=8bb05d270d"></script>
+<script src="history.js?v=8bb05d270d"></script>
+<script src="app.js?v=8bb05d270d"></script>
+<script src="keys.js?v=8bb05d270d"></script>
 </body>
 </html>

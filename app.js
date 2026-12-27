@@ -47,7 +47,7 @@ const store = {
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "1.8.0",
+const VERSION = "2.0.1",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -1986,10 +1986,10 @@ function cVar(name, t, r, off, avail, key, path, f) {
   x.title = describe(path, v);
   x.place = h.place;
   if (chg) changes.push(`${path} is ${v.s}`);
-  if (v.to) {
+  if (v.to && mode !== "chunks") {
     x.append(el("span", "dot"));
     sources.push({ el: x.firstChild, to: v.to, ts: v.ts, ag: v.ag, back: r.heap && S.back.has(f?.[0]) });
-  } else x.textContent = v.s;
+  } else x.textContent = v.to && mode === "chunks" ? v.full : v.s;
   /* in an object the arrow, or the name of what it leads to, already says what a pointer is for */
   const plain = mode === "bytes" || (mode === "values" && r.heap && f && d.k === "ptr" && T.types[d.t].k !== "char");
   row.append(h, ...(plain ? [] : [el("span", "ty", d.n)]), x, where);
@@ -2438,6 +2438,76 @@ function drawPython(s, p, F, H, fw, hw) {
 
 /* ---------- the whole drawing ---------- */
 let objs = []; // the heap objects on screen: {id, el}
+/* The Chunks view: every chunk of the heap in address order with its header, and the free lists. For reading the heap the way a
+   debugger does, not for the arrows. */
+const FLAGS = ["prev in use", "mmapped", "non-main arena"];
+function chunkLabel(w) {
+  if (w === 0) return ["in use", "use"];
+  if (w === "top") return ["top (the rest of the heap)", "top"];
+  if (w === "mmap") return ["mapped on its own", "map"];
+  if (w === "unsorted") return ["free, unsorted bin", "free"];
+  const [k, i] = w.split(" ");
+  if (k === "tcache") return [`free, tcache[${i}]`, "tc"];
+  if (k === "fastbin") return ["free, fastbin", "fast"];
+  if (k === "small") return [`free, small bin ${i}`, "free"];
+  if (k === "large") return [`free, large bin ${i}`, "free"];
+  return [w, "free"];
+}
+function drawChunks(v, old, H, hw) {
+  const oldAt = new Map();
+  if (old) for (const c of old.chunks) oldAt.set(c[0], c);
+  const wrap = el("div", "chunks");
+  /* the free lists */
+  if (v.lists.length) {
+    const box = el("div", "lists"),
+      h = el("h3", "", "Free lists");
+    box.append(h);
+    for (const [name, data] of v.lists) {
+      const row = el("div", "lrow");
+      row.append(el("span", "lname", name));
+      const body = el("span", "lbody");
+      if (name === "tcache")
+        for (const [i, sz, c, got] of data)
+          body.append(el("span", "pill", `[${i}] ${sz}B ×${c}${got !== c ? ` (${got} found)` : ""}`));
+      else if (name === "fastbins") for (const [sz, n] of data) body.append(el("span", "pill", `${sz}B ×${n}`));
+      else if (name === "unsorted") for (const [c, sz] of data) body.append(el("span", "pill", `${hex(c)} ${sz}B`));
+      else if (name === "bins")
+        for (const [i, sz, got] of data)
+          body.append(el("span", "pill", `bin ${i}${sz ? ` ${sz}B` : ""} ×${got.length}`));
+      row.append(body);
+      box.append(row);
+    }
+    wrap.append(box);
+  }
+  /* the chunks */
+  const list = el("div", "clist");
+  let prev = null;
+  for (const c of v.chunks) {
+    const [addr, prevsize, sizef, w] = c,
+      n = sizef & -8,
+      [text, cls] = chunkLabel(w),
+      gap = prev != null && addr !== prev;
+    if (gap) list.append(el("div", "cgap", `${hex(prev)} … ${hex(addr)} (${num(addr - prev)} bytes elsewhere)`));
+    prev = w === "mmap" ? null : addr + n;
+    const changed = !oldAt.has(addr) || oldAt.get(addr)[2] !== sizef || oldAt.get(addr)[3] !== w;
+    const box = el("div", "chunk " + cls + (changed ? " chg" : ""));
+    const head = el("div", "chead");
+    head.append(el("span", "caddr", hex(addr)), el("span", "ctag", text));
+    box.append(head);
+    const fl = [];
+    for (let b = 0; b < 3; b++) if (sizef & (1 << b)) fl.push(FLAGS[b]);
+    const body = el("div", "cbody");
+    body.append(el("span", "cf", `size ${num(n)}`));
+    if (fl.length) body.append(el("span", "cfl", fl.join(", ")));
+    if (!(sizef & 1)) body.append(el("span", "cf", `prev_size ${num(prevsize)}`));
+    box.append(body);
+    list.append(box);
+  }
+  wrap.append(list);
+  const note = el("p", "cnote", "The size field, its low flag bits, prev_size, and the free lists are the real bytes of the heap. This is glibc's ptmalloc.");
+  wrap.append(note);
+  H.append(wrap);
+}
 function draw() {
   if (!T) return;
   const s = T.steps[at],
@@ -2453,13 +2523,17 @@ function draw() {
   F.id = "fr";
   H.id = "hp";
   const w = view.clientWidth - 24 - (view.scrollHeight > view.clientHeight ? 0 : 16),
-    two = s.h.length > 0,
+    chunks = mode === "chunks" && s.hv,
+    two = s.h.length > 0 || !!chunks,
     stacked = two && w < 420,
     fw = Math.floor(
       two && !stacked ? Math.max(190, (w - 56) * (T.lang === "c" ? (mode === "bytes" ? 0.58 : 0.5) : 0.34)) : w,
     ),
     hw = Math.floor(two && !stacked ? w - 56 - fw : w);
-  (T.lang === "c" ? drawC : drawPython)(s, p, F, H, fw, hw);
+  if (chunks) {
+    drawC(s, p, F, el("div"), fw, hw); // the variables, so pointers into the heap still have somewhere to start
+    drawChunks(s.hv, p?.hv, H, hw);
+  } else (T.lang === "c" ? drawC : drawPython)(s, p, F, H, fw, hw);
   stage.style.flexDirection = stacked ? "column" : "row";
   stage.style.gap = stacked ? "28px" : "";
   F.style.maxWidth = fw + "px";
@@ -2476,6 +2550,7 @@ function draw() {
   svg.setAttribute("width", 1);
   svg.setAttribute("height", 1);
   svg.setAttribute("aria-hidden", "true");
+  stage.classList.toggle("chunksmode", !!chunks);
   stage.replaceChildren(F, ...(two ? [H] : []), svg);
   for (const g of grids) g.start();
   aimAll();
@@ -2538,6 +2613,7 @@ function setLang(l, keep) {
             ["values", "Values"],
             ["addr", "Values and addresses"],
             ["bytes", "Bytes and addresses"],
+            ["chunks", "Chunks (heap internals)"],
           ]
         : [
             ["values", "Values"],

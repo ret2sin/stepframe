@@ -194,6 +194,14 @@ int main(void) {
         page.evaluate("go(4)"); page.click("#pick"); page.click(f"#styles label:has([value={style}])"); page.wait_for_timeout(900)
         check(f"arrow style {style}", page.evaluate("document.querySelector('#edin').dataset.mark") == style and page.evaluate("document.querySelector('.band.next').style.transform === `translateY(${lineY(marks.next)}px)`"))
 
+    # the Chunks view shows glibc's heap: a freed block goes into the tcache, and the view says so
+    page.click("[data-l=c]")
+    page.evaluate("s => { replaceCode(s, 'x'); run(); }", "#include <stdlib.h>\nint main(void) {\n    char *a = malloc(40), *b = malloc(40);\n    free(a);\n    return b == 0;\n}\n")
+    idle(page); page.select_option("#mode", "chunks"); page.evaluate("go(1e9)"); page.wait_for_timeout(100)
+    text = page.inner_text("#hp")
+    check("the Chunks view shows the tcache and chunk headers", "free, tcache" in text and "size 48" in text and "prev in use" in text, text[:160])
+    page.select_option("#mode", "values")
+
     before = page.evaluate("getComputedStyle(document.body).backgroundColor"); page.click("#theme")
     check("the theme button changes the theme", page.evaluate("getComputedStyle(document.body).backgroundColor") != before)
 

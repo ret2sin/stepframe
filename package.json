@@ -1,12 +1,12 @@
 {
   "name": "stepframe",
-  "version": "1.8.0",
+  "version": "2.0.1",
   "private": true,
   "description": "See what every line of C or Python does to memory.",
   "license": "MIT",
   "scripts": {
     "start": "python3 -m http.server 8000",
     "stamp": "node tests/stamp.js write",
-    "test": "node tests/stamp.js && node tests/c.js && node tests/damage.js 20"
+    "test": "node tests/stamp.js && node tests/c.js && node tests/advice.js && node tests/damage.js 20"
   }
 }
