@@ -67,6 +67,8 @@ playwright install firefox
 python3 tests/browser.py firefox          # the page in a real browser
 ```
 
+After changing a script, run `npm run stamp`. It updates the version stamp in `index.html`, so that visitors do not keep an old copy.
+
 ## License
 
 Stepframe is under the [MIT license](LICENSE). `pyodide/` is from [Pyodide](https://github.com/pyodide/pyodide) under the Mozilla Public License 2.0, and `pylib/` is the standard library of [CPython](https://github.com/python/cpython) under the PSF license. Their texts are in [LICENSES.txt](LICENSES.txt).

@@ -133,7 +133,7 @@ async function boot() {
     wasm,
     core,
     text("pylib/extra-names.json"),
-    text("pytrace.txt"),
+    text("pytrace.txt" + new URL(import.meta.url).search),
   ]);
   const lib = URL.createObjectURL(zip(await c.json())),
     real = self.fetch,

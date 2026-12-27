@@ -6,6 +6,7 @@
   "license": "MIT",
   "scripts": {
     "start": "python3 -m http.server 8000",
-    "test": "node tests/c.js && node tests/damage.js 20"
+    "stamp": "node tests/stamp.js write",
+    "test": "node tests/stamp.js && node tests/c.js && node tests/damage.js 20"
   }
 }

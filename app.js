@@ -499,12 +499,15 @@ function ask(worker, msg, secs) {
   });
 }
 const LATE = { compile: `Stopped after ${LIMIT} seconds. One line kept running and never finished.` };
+/* index.html asks for this file with a stamp made from its contents (see tests/stamp.js). The engines are asked for with the same
+   stamp, so after an update a browser never mixes new files with old ones it had kept. */
+const STAMP = new URL(document.currentScript.src).search;
 /* The C engine is downloaded once and kept, so later runs need no connection. Its worker is reused until a run has to be cut off. */
 let cv = null,
   cvSource = null;
 async function engineC() {
   if (cv) return cv;
-  cvSource ||= fetch("cvm.js")
+  cvSource ||= fetch("cvm.js" + STAMP)
     .then((r) => {
       if (!r.ok) throw 0;
       return r.blob();
@@ -514,7 +517,7 @@ async function engineC() {
     return (cv = new Worker(await cvSource));
   } catch {
     cvSource = null;
-    return (cv = new Worker("cvm.js"));
+    return (cv = new Worker("cvm.js" + STAMP));
   }
 }
 async function runC(msg, again) {
@@ -535,7 +538,7 @@ async function runC(msg, again) {
 /* Python takes a moment to load, so it starts as soon as the Python tab opens and is reused between runs. */
 function bootPython() {
   if (!py) {
-    py = new Worker("pyworker.js", { type: "module" });
+    py = new Worker("pyworker.js" + STAMP, { type: "module" });
     py.ready = ask(py, { boot: 1 }, 240);
   }
   return py;
