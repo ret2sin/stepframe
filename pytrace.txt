@@ -119,7 +119,7 @@ class Recorder:
         self.steps, self.frames, self.heaps, self.nodes, self.chunks = [], Table(), Table(), Table(), Table()
         self.cache, self.live, self.flat, self.flat_ids, self.shapes, self.out, self.last_error, self.loop = {}, {}, [], [], {}, io.BytesIO(), None, None
         self.max_steps, self.limit, self.deadline, self.send, self.sent = max_steps, limit, real_time() + limit, send, False
-        self.depth = 0
+        self.depth, self.calls, self.waiting, self.last_call = 0, [], {}, 0
         self.end = {"k": "exit", "m": "Program finished."}
 
     def value(self, o, found):
@@ -205,6 +205,8 @@ class Recorder:
             f = f.f_back
         stack.reverse()
         todo, fs, n = [], [], len(stack)
+        for i, f in enumerate(stack): self.number(i, f, event == "call" and not note and f is frame)
+        del self.calls[n:]
         for i, f in enumerate(stack):
             if n > 40 and 5 <= i < n - 25:
                 if i == 5: fs.append(self.frames.add({"gap": n - 30}))
@@ -213,8 +215,17 @@ class Recorder:
             vs = [self.variable(k, v, todo, top) for k, v in list(f.f_locals.items())
                   if not (k.startswith("__") and k.endswith("__")) and not k.startswith(".")]
             if event in ("return", "yield") and f is frame and not top: vs.append([f"{event} value", self.value(arg, todo), 1])
-            fs.append(self.frames.add({"n": "" if top else f.f_code.co_name, "l": f.f_lineno, "v": vs}))
+            fs.append(self.frames.add({"n": "" if top else f.f_code.co_name, "l": f.f_lineno, "v": vs, "c": self.calls[i][1]}))
         self.steps.append(dumps({"l": frame.f_lineno, "f": fs, "h": self.heap(todo), "o": self.out.tell(), "e": event, "m": note}, separators=(",", ":")))
+
+    def number(self, i, f, new):
+        """Every call has a number, so the page can follow one call through the whole run. A generator keeps its number while it waits."""
+        k = id(f)
+        if not new and i < len(self.calls) and self.calls[i][0] == k: return
+        no = None if new else self.waiting.get(k)
+        if no is None: self.last_call += 1; no = self.last_call
+        if f.f_code.co_flags & (0x20 | ASYNC): self.waiting[k] = no
+        self.calls[i:] = [(k, no)]
 
     # ----- events. sys.monitoring calls these from the program's own code only, so library code runs at full speed. -----
 
@@ -236,7 +247,7 @@ class Recorder:
     def on_start(self, code, offset):
         if code.co_name != "<module>": self.record(sys._getframe(1), "call")
     def on_resume(self, code, offset):
-        if not code.co_flags & ASYNC: self.record(sys._getframe(1), "call")
+        if not code.co_flags & ASYNC: self.record(sys._getframe(1), "call", note="resumed")
     def on_return(self, code, offset, value): self.record(sys._getframe(1), "return", value)
     def on_yield(self, code, offset, value):
         if not code.co_flags & ASYNC: self.record(sys._getframe(1), "yield", value)
@@ -378,7 +389,7 @@ def run(src, stdin, max_steps, limit, send, more, now):
         else: rec.end["m"] = f"Program stopped: {e.code}"
     except BaseException as e:
         lines = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == CODE]
-        rec.end = {"k": "crash", "m": "".join(traceback.format_exception_only(type(e), e)).strip(), "l": lines[-1].lineno if lines else None}
+        rec.end = {"k": "crash", "m": "".join(traceback.TracebackException(type(e), e, e.__traceback__).format_exception_only()).strip(), "l": lines[-1].lineno if lines else None}
         rec.end["hint"] = next((h(e) for c, h in HINTS if isinstance(e, c)), None)
     finally:
         time.sleep, time.time, time.monotonic, time.perf_counter = old_time

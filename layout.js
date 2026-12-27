@@ -485,6 +485,41 @@ function through([X, y0, ax, ay, bx, by, x, y], boxes, a, b, left) {
   }
   return false;
 }
+/* What a pointer leads to: the drawn thing at that address that fits its type best. */
+function aim(q, byId) {
+  if (typeof q.to === "string") return byId.get(q.to);
+  let t = null;
+  for (const c of targets)
+    if (c.a != null && q.to >= c.a && q.to < c.a + Math.max(1, c.s) && (!t || rank(c, q) < rank(t, q))) t = c;
+  return t;
+}
+/* An element of an array that a pointer leads to, or null when it leads to something else, or to the array as a whole. */
+const element = (q, t) => (t?.cell && !(q.ts > t.size(q.to)) ? t.cell(q.to) : null);
+/* Before anything is placed: says beside a pointer which element it leads to, and makes room under the arrays for the arrows.
+   Elements are touched from below. Of the arrows that come from the right, the one that goes furthest runs lowest, so none cross. */
+function aimAll() {
+  const byId = new Map(),
+    into = new Map(),
+    look = (q, own) => {
+      if (typeof q.to === "string") return;
+      const e = element(q, aim(q, byId));
+      if (!e) return;
+      const heap = !!e.g.bd.closest("#hp");
+      if (own && !(heap && e.first)) {
+        const name = e.g.label(e.i);
+        q.el.before(el("span", "at", heap ? name.replace(/^heap\.?/, "") : name));
+      }
+      if (heap && e.first && q.el.closest("#fr")) return; // comes from the left, straight to the start
+      if (e.last) into.set(e.g, (into.get(e.g) || new Map()).set(e.i, e.x * (heap && q.el.closest("#fr") ? 1 : -1)));
+    };
+  for (const q of sources) look(q, true);
+  for (const g of grids) for (const q of g.ptrs) look(q);
+  for (const g of grids) {
+    const m = into.get(g);
+    g.lane = new Map([...(m || [])].sort((a, b) => a[1] - b[1]).map(([i], k) => [i, Math.min(k, 4)]));
+    g.room(Math.min(5, m?.size || 0));
+  }
+}
 let wires = []; // the arrows on screen: {parts, cell, from, to}
 function arrows() {
   const svg = $("#arrows");
@@ -512,18 +547,21 @@ function arrows() {
     of = new Map(boxes.map((b) => [b.e, b])),
     whole = (e) => of.get(e.closest("#fr>*,#hp>*")),
     wide = o.width - 3,
-    lanes = new Map();
+    lanes = new Map(),
+    rails = new Map();
   let turns = 0;
   for (const q of list.slice(0, 400)) {
-    let t = null;
-    if (typeof q.to === "string") t = byId.get(q.to);
-    else
-      for (const c of targets)
-        if (c.a != null && q.to >= c.a && q.to < c.a + Math.max(1, c.s) && (!t || rank(c, q) < rank(t, q))) t = c;
+    const t = aim(q, byId);
     if (!t) continue;
     const a = box(q.el),
-      b = t.rect ? t.rect(q.to) : box(t.el),
+      e = element(q, t),
       mine = whole(q.el);
+    let b = t.rect ? t.rect(q.to) : box(t.el);
+    if (e && !e.seen) {
+      // scrolled out of sight: the arrow stops at the edge of the array
+      const g = box(e.g.bd.parentElement);
+      b = { top: b.top, bottom: b.bottom, left: g.left, right: g.right };
+    }
     if (!mine) continue;
     /* first along the pointer's own row to the edge of its frame or object, then through the gap */
     const home = mine.e.matches(".obj") ? mine.e.lastElementChild : mine.e,
@@ -553,6 +591,31 @@ function arrows() {
       last = cell && box(cell.closest(".bd")).right - box(cell).right < 16,
       ya = cell && !last && !cell.closest(".one") ? box(cell).bottom - o.top : y1,
       lead = `M${x1} ${y1}V${ya}`;
+    if (e?.seen && !(e.first && L > out + 12)) {
+      const w = touch(e, {
+        q,
+        o,
+        boxes,
+        mine,
+        its,
+        out,
+        x1,
+        ya,
+        lead:
+          ya === y1
+            ? [[x1, y1]]
+            : [
+                [x1, y1],
+                [x1, ya],
+              ],
+        wide,
+        rails,
+        lanes,
+        around,
+      });
+      wire(svg, q, w.d, `M${w.x} ${w.y - 7}l-4.5 7h9z`, mine, its);
+      continue;
+    }
     let dir = 1,
       x2 = L,
       c;
@@ -602,15 +665,60 @@ function arrows() {
         ]);
       }
     }
-    const line = document.createElementNS(svg.namespaceURI, "path"),
-      tip = document.createElementNS(svg.namespaceURI, "path");
-    line.setAttribute("d", d);
-    tip.setAttribute("d", `M${x2} ${y}l${-8 * dir} -4.5v9z`);
-    tip.setAttribute("class", "tip" + (q.back ? " back" : ""));
-    if (q.back) line.setAttribute("class", "back");
-    svg.append(line, tip);
-    wires.push({ line, tip, cell: q.el.parentElement, from: mine.e, to: its.e });
+    wire(svg, q, d, `M${x2} ${y}l${-8 * dir} -4.5v9z`, mine, its);
   }
+}
+function wire(svg, q, d, end, from, to) {
+  const line = document.createElementNS(svg.namespaceURI, "path"),
+    tip = document.createElementNS(svg.namespaceURI, "path");
+  line.setAttribute("d", d);
+  tip.setAttribute("d", end);
+  tip.setAttribute("class", "tip" + (q.back ? " back" : ""));
+  if (q.back) line.setAttribute("class", "back");
+  svg.append(line, tip);
+  wires.push({ line, tip, cell: q.el.parentElement, from: from.e, to: to.e });
+}
+/* An arrow to one element of an array. It runs under the row, never through the values, and touches the element from below. */
+function touch(e, { o, boxes, mine, its, out, ya, lead, wide, rails, lanes, around }) {
+  const x = e.x - o.left,
+    base = e.y - o.top,
+    y = e.last ? base + 9 + 6 * (e.g.lane?.get(e.i) ?? 0) : base,
+    tip = e.last ? base + 8 : base + 1;
+  let path;
+  if (its !== mine && its.l > out + 12) {
+    /* from the left: through the gap, then in under the row */
+    const straight = [out, ya, out + (its.l - out) / 2, ya, its.l - (its.l - out) / 2, y, its.l, y],
+      clear = !around || !through(straight, boxes, mine, its, false);
+    if (clear) {
+      const k = clamp((its.l - out) / 2, 14, 90),
+        d = `M${lead.map((p) => p.join(" ")).join("L")}H${out}C${out + k} ${ya} ${its.l - k} ${y} ${its.l} ${y}`;
+      return { d: d + `H${x - 5}Q${x} ${y} ${x} ${Math.max(tip - 1, y - 5)}V${tip - 1}`, x, y: tip };
+    }
+  }
+  const n = rails.get(mine) || 0;
+  rails.set(mine, n + 1);
+  const gx = Math.min(Math.max(out, mine.r) + 8 + 5 * (n % 6), wide);
+  if (its !== mine && around) {
+    if (!lanes.has(its)) lanes.set(its, lanes.size % 4);
+    const r = route(
+      boxes,
+      wide,
+      [[gx, 0, 0]],
+      ya,
+      [
+        [its.l - 13, 0, "left"],
+        [its.r + 13, 0, "right"],
+      ],
+      y,
+      lanes.get(its),
+    );
+    if (r) path = r.path.map(([a, b]) => [a, b === Math.round(ya) ? ya : b === Math.round(y) ? y : b]);
+  }
+  path ||= [
+    [gx, ya],
+    [gx, y],
+  ];
+  return { d: rounded([...lead, ...path, [x, y], [x, tip - 1]]), x, y: tip };
 }
 /* Points out the arrows of one pointer, or of one whole object, and lets the others fade. Nothing given: all are equal again. */
 function trace(e) {

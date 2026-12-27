@@ -20,6 +20,27 @@ class Exit extends Error {
   }
 }
 class Wait extends Error {}
+/* The name that was probably meant, as " Did you mean 'x'?", or nothing. Counts letters that are wrong, missing, extra or swapped. */
+function meant(word, names) {
+  let best = null,
+    least = Math.max(1, Math.floor(word.length / 3)) + 0.5;
+  for (const n of new Set(names)) {
+    if (n === word || Math.abs(n.length - word.length) > least) continue;
+    const d = Array.from({ length: word.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= n.length; j++) d[0][j] = j;
+    for (let i = 1; i <= word.length; i++)
+      for (let j = 1; j <= n.length; j++) {
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (word[i - 1] !== n[j - 1]));
+        if (i > 1 && j > 1 && word[i - 1] === n[j - 2] && word[i - 2] === n[j - 1])
+          d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    if (d[word.length][n.length] < least) {
+      least = d[word.length][n.length];
+      best = n;
+    }
+  }
+  return best ? `. Did you mean '${best}'?` : "";
+}
 class Limit extends Error {}
 
 /* ---------- lexer and preprocessor ---------- */
@@ -139,7 +160,7 @@ const HEADERS = {
   "stdio.h":
     "printf fprintf sprintf snprintf vprintf vfprintf vsprintf vsnprintf scanf fscanf sscanf fopen fclose fseek ftell rewind remove puts putchar putc fputc fputs getchar getc fgetc fgets gets getline ungetc fflush perror fwrite fread feof ferror setbuf setvbuf",
   "stdlib.h":
-    "malloc calloc realloc free exit abort atoi atol atoll atof strtol strtoll strtoul strtoull strtod rand srand qsort bsearch abs labs llabs aligned_alloc getenv",
+    "malloc calloc realloc free exit abort atoi atol atoll atof strtol strtoll strtoul strtoull strtod rand srand qsort bsearch abs labs llabs aligned_alloc getenv system",
   "string.h":
     "strlen strnlen strcpy strncpy strcat strncat strcmp strncmp strcasecmp strncasecmp strchr strrchr strstr strtok strtok_r strdup strndup memcpy memmove memset memcmp memchr strspn strcspn strpbrk strerror stpcpy",
   "strings.h": "strcasecmp strncasecmp bzero",
@@ -148,7 +169,8 @@ const HEADERS = {
   "math.h":
     "sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 pow sqrt cbrt hypot floor ceil copysign round trunc fabs fmod fmin fmax rint nearbyint lround isnan isinf isfinite signbit",
   "time.h": "time clock",
-  "unistd.h": "read write sleep usleep getpid",
+  "unistd.h":
+    "read write sleep usleep alarm getpid getppid getuid geteuid getgid getegid setuid seteuid setgid setegid setreuid setregid setresuid setresgid execve execv execvp execl execlp execle",
   "assert.h": "",
   "stdint.h": "",
   "inttypes.h": "",
@@ -1471,7 +1493,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         f.lastV = V;
         if (L && L.v === V && L.l === f.l && L.r === f.r && L.s === sv) return fr.push(L);
         traceCost += 90;
-        fr.push((f.lastF = { n: f.fn.n, l: f.l, v: V, r: f.r, fp: f.fp, s: sv }));
+        f.s0 ??= sv; // the saved frame pointer and return address as they were when the function was called
+        fr.push((f.lastF = { n: f.fn.n, l: f.l, v: V, r: f.r, fp: f.fp, s: sv, o: f.s0, c: (f.no ??= ++calls) }));
       });
       const h = [];
       for (const b of blocks) if (b.st < 2) h.push(keep((b.box ??= {}), [b.id, b.p, b.n, b.st, mem(b.p, b.n, b.box)]));
@@ -1729,6 +1752,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         throw new CErr(`expected '${s}' before '${tk().s}'`, { l: p.l, c: p.c + p.s.length });
       throw new CErr(`expected '${s}' before '${tk().s}'`, tk());
     };
+    let calls = 0; // every call gets a number, so one call can be followed through the whole run
+    let gone = ""; // set when the program was replaced by another one
     const scopes = [new Map()],
       tags = [new Map()];
     let fn = null,
@@ -2807,11 +2832,17 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       quiet++;
       const back = LD.u8(FP + 8);
       quiet--;
-      if (back !== BigInt(ret))
-        throw new Fault(
+      if (back !== BigInt(ret)) {
+        const to = [...funcs.values()].find((x) => x.def && BigInt(x.addr) === back);
+        const f = new Fault(
           "SIGSEGV",
-          `${g.n}() overwrote its own return address with 0x${back.toString(16)}, then tried to return to it.`,
+          to
+            ? `${g.n}() overwrote its own return address with the address of ${to.n}(), so ${to.n}() would run next. Stepframe stops here.`
+            : `${g.n}() overwrote its own return address with 0x${back.toString(16)}, then tried to return to it.`,
         );
+        f.plain = !!to; // this is not a crash yet, so it is not called one
+        throw f;
+      }
       const v = f.rv;
       STK.k.fill(0, SP - STK.b, FP - STK.b + 16);
       frames.pop();
@@ -3047,7 +3078,14 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           t,
         );
       if (/^(true|false)$/.test(t.s)) throw new CErr(`'${t.s}' undeclared. Add #include <stdbool.h>`, t);
-      throw new CErr(`'${t.s}' undeclared (first use in this function)`, t);
+      throw new CErr(
+        `'${t.s}' undeclared (first use in this function)` +
+          meant(
+            t.s,
+            scopes.flatMap((s) => [...s].filter(([, v]) => v.k !== "type").map(([n]) => n)),
+          ),
+        t,
+      );
     }
     const errnoP = dataAlloc(4, 4);
 
@@ -3848,7 +3886,6 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           g.def = { size: 0, args: [], put: [], l: d.tok.l, end: 0, vn: [] };
           for (const p of ps) {
             p.sym ??= { k: "var", n: "(unnamed)", t: p.t, off: 0, kind: "arg", l: p.tok.l };
-            p.sym.off = slot(p.t);
             g.def.args.push(p.sym);
             g.def.put.push(save(p.t));
             g.def.vn.push(...vns(p.t));
@@ -3860,7 +3897,23 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           for (const [n, k] of fn.labels) if (!k.def) throw new CErr(`label '${n}' used but not defined`, k.use);
           g.def.body = b;
           g.def.end = b.end;
-          g.def.size = align(fn.size, 16);
+          /* As gcc does without optimization or a stack protector: the parameters go below the variables, so that an overflow meets the
+             same things at the same distances. Each takes the space of the registers it arrives in, and fills gaps left by the ones before. */
+          fn.top = align(fn.size, 16);
+          const gaps = []; // [from, to), counted down from the saved frame pointer
+          for (const p of g.def.args) {
+            const z = p.t.s,
+              whole = isAgg(p.t) && z > 8 && z < 16, // comes in two registers, but has no register type of its own
+              size = whole ? 16 : Math.max(z, 4),
+              al = whole ? Math.max(p.t.al, 4) : Math.min(16, Math.max(p.t.al, size <= 16 ? size : 4)),
+              k = gaps.findIndex(([a, b]) => align(a + size, al) <= b),
+              [from, to] = k < 0 ? [fn.top, Infinity] : gaps.splice(k, 1)[0];
+            p.off = align(from + size, al);
+            if (p.off < to && to < Infinity) gaps.unshift([p.off, to]);
+            if (p.off - size > from) gaps.unshift([from, p.off - size]);
+            if (k < 0) fn.top = p.off;
+          }
+          g.def.size = align(Math.max(fn.size, fn.top), 16);
           fn = null;
         } else declaration(sp, d);
       }
@@ -3869,7 +3922,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           if (BI[f.n]) f.native = bind(BI[f.n], f);
           else
             throw new CErr(
-              `undefined reference to '${f.n}': ${f.imp ? "no function with that name exists" : "it is declared but has no body"}`,
+              `undefined reference to '${f.n}': ${f.imp ? "no function with that name exists" + meant(f.n, [...[...funcs.values()].filter((g) => g.def).map((g) => g.n), ...Object.keys(BI).filter((n) => HDR_OF[n])]) : "it is declared but has no body"}`,
               f.used,
             );
         }
@@ -4584,6 +4637,41 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
     bi("sleep", T.uint, [T.uint], () => 0);
     bi("usleep", I, [T.uint], () => 0);
     bi("getpid", I, [], () => 4242);
+    bi("getppid", I, [], () => 4241);
+    bi("alarm", T.uint, [T.uint], () => 0);
+    for (const n of ["getuid", "geteuid", "getgid", "getegid"]) bi(n, T.uint, [], () => 1000);
+    for (const n of ["setuid", "seteuid", "setgid", "setegid"]) bi(n, I, [T.uint], () => 0);
+    for (const n of ["setreuid", "setregid"]) bi(n, I, [T.uint, T.uint], () => 0);
+    for (const n of ["setresuid", "setresgid"]) bi(n, I, [T.uint, T.uint, T.uint], () => 0);
+    /* Other programs cannot be started here. These say what would have been started, which is what matters in an exploit exercise. */
+    const start = (words) => write(enc.encode(`[would run: ${words.join(" ")}]\n`)),
+      replaced = (n, words) => {
+        start(words);
+        gone = `${n}() replaces a program with another one, so this program ends here.`;
+        throw new Exit(0);
+      },
+      argv = (p) => {
+        const out = [];
+        for (let i = 0; p && i < 64; i++) {
+          const q = N(LD.u8(p + 8 * i));
+          if (!q) break;
+          out.push(latin(cstr(q)));
+        }
+        return out;
+      },
+      vexec = (n) => (a) => replaced(n, [latin(S(a[0])), ...argv(a[1].v).slice(1)]),
+      lexec = (n) => (a) => {
+        const end = a.findIndex((x, i) => i > 1 && !N(x.v));
+        replaced(n, [latin(S(a[0])), ...a.slice(2, end < 0 ? a.length : end).map((x) => latin(S(x)))]);
+      };
+    bi("system", I, [ccp], (a) => {
+      if (!a[0].v) return 1;
+      start([latin(S(a[0]))]);
+      return 0;
+    });
+    bi("execve", I, [ccp, ptr(cp), ptr(cp)], vexec("execve"));
+    for (const n of ["execv", "execvp"]) bi(n, I, [ccp, ptr(cp)], vexec(n));
+    for (const n of ["execl", "execlp", "execle"]) bi(n, I, [ccp, ccp], lexec(n), 1);
     bi("malloc", vp, [Z], (a) => malloc(N(a[0].v)));
     bi("calloc", vp, [Z, Z], (a) => {
       const n = N(a[0].v * a[1].v),
@@ -5037,14 +5125,18 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const c = isInt(m.t.r) ? N(v) & 255 : 0;
         end = { k: "exit", m: `Program finished with exit code ${c}.`, c };
       } catch (e) {
-        if (e instanceof Exit) end = { k: "exit", m: `Program finished with exit code ${e.code}.`, c: e.code };
+        if (e instanceof Exit)
+          end = { k: "exit", m: `Program finished with exit code ${e.code}.`, c: e.code, hint: gone || undefined };
         else if (e instanceof Limit) end = { k: "limit", m: e.message };
         else if (e instanceof Wait) end = { k: "input", m: "" };
         else if (e instanceof Fault)
           end = {
             k: "crash",
             m:
-              ({ SIGSEGV: "Segmentation fault. ", SIGABRT: "Aborted. ", SIGFPE: "Floating point exception. " }[e.sig] ||
+              ((!e.plain &&
+                { SIGSEGV: "Segmentation fault. ", SIGABRT: "Aborted. ", SIGFPE: "Floating point exception. " }[
+                  e.sig
+                ]) ||
                 "") + e.message,
             sig: e.sig,
           };

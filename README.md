@@ -17,17 +17,19 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 
 - **Large arrays stay readable.** They wrap into numbered rows and scroll in place, and you can jump to any index.
 - **There is no limit on the length of your code.** A program of 1 MB still runs.
-- **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. When a return address is overwritten, you see it happen.
+- **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. When a return address is overwritten, you see it happen. Variables and parameters are as far from the return address as gcc puts them with `-O0 -fno-stack-protector`, with rare exceptions, mostly around structs passed by value.
+- **Every value has a history.** Click one to see each time it changed, and jump to the step that did it.
 - **Data keeps its shape.** A linked list is a row, a tree branches out from its root, and the chains of a hash table are rows beside it. Boxes stay where they are while the program changes the arrows between them, and arrows go around boxes, not over them. Point at a pointer or an object to pick out its arrows.
 - **You can see raw memory.** C values can be shown with their addresses, or byte by byte.
 - **It asks when the program asks.** At `scanf` or `input()` the program stops, and you type the answer.
 - **It plays by itself.** Press Play, choose a speed, and set breakpoints to stop at.
 - **Share links** hold the program, its input and the current step. The code is inside the link, so nothing is stored anywhere.
+- **It fits in your own page.** Share also copies a frame for a course page or a blog, with the program ready to step through.
 
 ## What it does not do
 
 - **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,435 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 181 of the others use features it does not support, and 44 fail, mostly over features only GCC has.
-- Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported in C.
+- Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported in C. `system()` and `exec` print what they would have run.
 - Python is CPython 3.14 with the standard library only, so there is no numpy. Its first load is about 15 MB.
 - A run stops after 5,000 steps, and you can let it go on to 50,000. It also stops after 20 seconds. C functions can be about 1,000 calls deep in Chrome.
 
@@ -50,6 +52,9 @@ Then open http://localhost:8000.
 | File | What it is |
 | --- | --- |
 | `index.html`, `app.js` | The page: editor, steps, drawing, share links |
+| `layout.js` | Where the boxes go, and how arrows get around them |
+| `history.js` | The panel that shows each time a value changed |
+| `keys.js` | Keys in the editor: indenting, comments, closing brackets |
 | `cvm.js` | The C engine: preprocessor, parser, interpreter and C library |
 | `pyworker.js`, `pytrace.txt` | Loads Python and records every step. `pytrace.txt` is Python source; some hosts refuse to serve `.py` files. |
 | `examples.js` | The example programs |
@@ -64,8 +69,8 @@ A share link can hold anyone's program, so the Python worker loses its access to
 ```sh
 npm test                                  # C programs against gcc's results, then damaged programs
 pip install playwright
-playwright install firefox
-python3 tests/browser.py firefox          # the page in a real browser
+playwright install chromium
+python3 tests/browser.py                  # the page in a real browser
 ```
 
 After changing a script, run `npm run stamp`. It updates the version stamp in `index.html`, so that visitors do not keep an old copy.

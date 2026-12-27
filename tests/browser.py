@@ -1,6 +1,6 @@
-"""Opens Stepframe in a real browser and uses it: every example, Play, share links, the arrow styles and the theme.
-    pip install playwright && playwright install firefox
-    python3 tests/browser.py firefox        (or chromium, or webkit)
+"""Opens Stepframe in a real browser and uses it: every example, input, arrows, the history of a value, the editor keys, share links and more.
+    pip install playwright && playwright install chromium
+    python3 tests/browser.py                (or firefox, or webkit, after that word)
 """
 import base64, functools, http.server, json, pathlib, sys, threading, zlib
 from playwright.sync_api import sync_playwright
@@ -99,6 +99,56 @@ int main(void) {
     page.evaluate("go(1e9)"); page.wait_for_timeout(500); page.hover("#hp > .obj .dot >> nth=0"); page.wait_for_timeout(100)
     check("pointing at a pointer picks out its arrow", page.evaluate("wires.filter((w) => w.line.classList.contains('hot')).length") == 1)
 
+    page.evaluate("s => { setLang('c'); replaceCode(s, 'x'); run(); }", """#include <string.h>
+int twice(int n) {
+    int r = 0;
+    r = n * 2;
+    return r;
+}
+void copy(char *from) {
+    char to[8];
+    strcpy(to, from);
+}
+int main(void) {
+    int a[6] = {4, 8, 15, 16, 23, 42};
+    int *lo = a, *hi = &a[5];
+    int s = twice(4) + twice(5);
+    while (lo < hi) { lo++; hi--; }
+    copy("0123456789abcdefWXYZ");
+    return s;
+}
+"""); idle(page)
+    page.evaluate("go(T.steps.findIndex((s) => s.f.at(-1).n === 'copy') - 1)")
+    aim = page.evaluate("""() => {
+      const o = document.querySelector("#stage").getBoundingClientRect(), at = [];
+      for (const p of document.querySelectorAll("#arrows .tip")) {
+        const b = p.getBoundingClientRect(), x = b.left + b.width / 2;
+        const c = [...document.querySelectorAll("#fr .cell")].find((c) => { const q = c.getBoundingClientRect(); return x > q.left && x < q.right && b.top >= q.bottom - 6 && b.top < q.bottom + 8; });
+        at.push(c?.title.split(" ")[0]);
+      }
+      return [at.sort().join(), [...document.querySelectorAll("#fr .at")].map((x) => x.textContent).join()]; }""")
+    check("an arrow into an array ends at its element", aim == ["a[2],a[3]", "a[3],a[2]"], str(aim))
+    page.evaluate("go(1e9)")
+    check("an overwritten return address shows without asking", page.evaluate("document.querySelectorAll('.saved.lost').length") > 0 and page.evaluate("(go(3), document.querySelectorAll('.saved').length)") == 0)
+
+    look = lambda: page.evaluate("[document.querySelector('#peek pre').textContent.split('\\n')[0], [...document.querySelectorAll('#peek .chips b')].map((b) => b.textContent).join(), at]")
+    page.evaluate("go(T.steps.findLastIndex((s) => s.f.at(-1).n === 'twice'))"); page.click("#stage .top .var:nth-of-type(2) .v"); seen = [look()]
+    page.click("#peek >> text=Previous change"); seen.append(look()); page.click("#peek .chips button >> nth=0"); seen.append(look())
+    check("a value shows each time it changed in this call", [x[:2] for x in seen] == [["r = 10 (0xa)", "0,10"], ["r = 10 (0xa)", "0,10"], ["r = 0 (0x0)", "0,10"]] and seen[0][2] > seen[1][2] > seen[2][2], str(seen))
+    page.keyboard.press("Escape")
+    check("Escape closes it", page.is_hidden("#peek"))
+
+    def typed(lang, keys):
+        page.evaluate("l => { setLang(l); code.value = ''; edited(); code.focus(); }", lang)
+        for k in keys: page.keyboard.press(k) if len(k) > 1 and k[0].isupper() and " " not in k else page.keyboard.type(k)
+        return page.input_value("#code")
+    check("closing brackets and quotes are not doubled", typed("c", ["int main(void) {", "Enter", 'puts("a(b");', "Enter", "}"]) == 'int main(void) {\n    puts("a(b");\n}', page.input_value("#code"))
+    check("Ctrl+/ makes a comment and takes it back", typed("python", ["x = 1", "Control+/"]) == "# x = 1" and (page.keyboard.press("Control+/"), page.input_value("#code"))[1] == "x = 1")
+
+    page.evaluate("s => { setLang('c'); replaceCode(s, 'x'); run(); }", "for i in range(3):\n    print(i)\n"); idle(page)
+    page.click("#msg .wrong button"); page.wait_for_function("() => T && T.lang !== 'c' && !job", timeout=120000)
+    check("code in the wrong tab can be run in the right one", page.evaluate("lang") == "python" and page.evaluate("(go(1e9), document.querySelector('#out').textContent)") == "0\n1\n2\n")
+
     size = lambda: page.evaluate("document.querySelector('.io').offsetHeight")
     before, box = size(), page.locator("#tall").bounding_box()
     page.mouse.move(box["x"] + 200, box["y"] + 10); page.mouse.down(); page.mouse.move(box["x"] + 200, box["y"] - 90); page.mouse.up(); dragged = size()
@@ -122,6 +172,8 @@ int main(void) {
     other = open_page(shared); other.wait_for_function("() => T"); idle(other)
     check("a share link opens the same code at the same step", other.input_value("#code") == source and other.evaluate("at") == 2)
     check("a cut link says so", "damaged" in open_page(shared[:-9]).inner_text("#msg"))
+    frame = open_page(shared.replace("#", "?embed#"), viewport={"width": 700, "height": 560}); frame.wait_for_function("() => T"); idle(frame)
+    check("the version for other pages runs, fits and stores nothing", frame.evaluate("at") == 2 and frame.is_visible("#full") and frame.is_hidden("#examples") and frame.evaluate("localStorage.length") == 0 and frame.evaluate("document.documentElement.scrollHeight") <= 560)
     probe = "from pyodide.code import run_js\nfor n in 'fetch XMLHttpRequest WebSocket caches indexedDB importScripts Worker'.split():\n    assert run_js(f'typeof self.{n}') == 'undefined', n\nimport sqlite3\nprint('shut')\n"
     other = open_page(link({"l": "python", "c": probe})); other.wait_for_function("() => T", timeout=120000); idle(other); other.evaluate("go(1e9)")
     check("Python cannot reach the network or this site's storage", other.inner_text("#out").strip() == "shut", other.inner_text("#msg"))

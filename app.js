@@ -16,8 +16,18 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
   num = (n) => n.toLocaleString("en-US"),
   plural = (n, w) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
 /* Browser storage is a convenience: it can be missing, full or blocked. */
+/* ?embed in the address: a smaller page for a frame in someone else's page. It keeps nothing between visits, and never takes the focus or
+   scrolls by itself before the reader has touched it. */
+const EMBED = new URLSearchParams(location.search).has("embed");
+let touched = !EMBED;
+if (EMBED) {
+  document.documentElement.classList.add("embed");
+  for (const t of ["pointerdown", "keydown"])
+    addEventListener(t, () => (touched = true), { once: true, capture: true });
+}
 const store = {
   get(k, d) {
+    if (EMBED) return d;
     try {
       return localStorage.getItem("sf." + k) ?? d;
     } catch {
@@ -25,6 +35,7 @@ const store = {
     }
   },
   set(k, v) {
+    if (EMBED) return;
     try {
       localStorage.setItem("sf." + k, v);
     } catch {}
@@ -33,7 +44,7 @@ const store = {
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "1.5.1",
+const VERSION = "1.6.0",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -430,39 +441,6 @@ function edited() {
 }
 code.addEventListener("input", edited);
 const insert = (text) => (text ? document.execCommand("insertText", false, text) : document.execCommand("delete")); // keeps undo working
-code.addEventListener("keydown", (e) => {
-  if (e.key === "F9") {
-    e.preventDefault();
-    return toggleStop(code.value.slice(0, code.selectionStart).split("\n").length);
-  }
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
-  const a = code.selectionStart,
-    b = code.selectionEnd,
-    s = code.value,
-    ls = s.lastIndexOf("\n", a - 1) + 1;
-  if (e.key === "Tab") {
-    e.preventDefault();
-    if (a === b && !e.shiftKey) return insert(" ".repeat(4 - ((a - ls) % 4)));
-    const block = s.slice(ls, b),
-      r = e.shiftKey ? block.replace(/^( {1,4}|\t)/gm, "") : block.replace(/^(?=.)/gm, "    ");
-    if (r === block) return;
-    code.setSelectionRange(ls, b);
-    insert(r);
-    a === b
-      ? code.setSelectionRange(Math.max(ls, a + r.length - block.length), Math.max(ls, a + r.length - block.length))
-      : code.setSelectionRange(ls, ls + r.length);
-  } else if (e.key === "Escape") code.blur();
-  else if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    const l = s.slice(ls, a);
-    insert("\n" + l.match(/^[ \t]*/)[0] + (/[{:([]\s*$/.test(l) ? "    " : ""));
-  } else if (e.key === "}" && a === b && /^ {4,}$/.test(s.slice(ls, a))) {
-    e.preventDefault();
-    code.setSelectionRange(a - 4, a);
-    insert("}");
-  }
-});
-
 /* ---------- running: each engine lives in a worker, so the page never freezes and a run can always be stopped ---------- */
 let T = null,
   at = 0,
@@ -659,7 +637,11 @@ async function run(quietly, { given, again, to = 0 } = {}) {
   if (r.compile != null || !r.steps?.length) {
     clear();
     const p = el("pre", "", r.compile ?? r.end?.m ?? "Nothing ran.");
-    $("#msg").replaceChildren(p, ...(/hit a bug|bug in Stepframe|unexpectedly/.test(p.textContent) ? [bugNote()] : []));
+    $("#msg").replaceChildren(
+      ...wrongTab(r),
+      p,
+      ...(/hit a bug|bug in Stepframe|unexpectedly/.test(p.textContent) ? [bugNote()] : []),
+    );
     if (r.line) {
       mark({ err: r.line });
       reveal(r.line);
@@ -672,13 +654,16 @@ async function run(quietly, { given, again, to = 0 } = {}) {
   /* the step whose next line asks for input: an extra step after it may only show the question */
   T.ask = T.end.k === "input" ? T.steps.length - (T.steps.at(-1).e === "input" ? 2 : 1) : -1;
   seen.clear();
+  where.clear();
+  if (look?.place && look.place.id == null) look.all = null;
+  else closeLook();
   $("#stage").classList.remove("old");
   if (T.lang === "c") prepareC();
   survey();
   go(to);
   if (again) return;
   if (document.activeElement === code && matchMedia("(pointer:fine)").matches) code.blur();
-  if (!quietly && matchMedia("(max-width:860px)").matches)
+  if (!quietly && matchMedia(EMBED ? "(max-width:599px)" : "(max-width:860px)").matches)
     $(".key").scrollIntoView({
       block: "start",
       behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth",
@@ -717,7 +702,7 @@ function clear(text) {
   $("#out").textContent = "";
   $("#msg").replaceChildren();
   $("#now").textContent = "";
-  $("#peek").hidden = true;
+  closeLook();
   earlier = [...typed, ...earlier.slice(typed.length)];
   typed = [];
   ended = false;
@@ -859,7 +844,7 @@ function question(s) {
   box.autocomplete = "off";
   box.setAttribute("autocapitalize", "off");
   box.value = earlier[line] ?? "";
-  box.placeholder = "Type here, then press Enter";
+  box.placeholder = "Type here";
   none.type = "button";
   none.title = "Tells the program that its input ends here, like Ctrl+D in a terminal";
   none.onclick = () => answer(null);
@@ -889,7 +874,7 @@ function question(s) {
 }
 function askNow() {
   const box = $("#answer");
-  if (!box) return;
+  if (!box || !touched) return;
   box.focus({ preventScroll: true });
   box.select();
   const r = box.closest("form").getBoundingClientRect();
@@ -941,11 +926,75 @@ function messages(s, last) {
     }
   }
   if (T.warn && (at === 0 || last)) {
+    /* the first two in plain sight, the rest and the places in the code behind a click */
+    const all = [...T.warn.matchAll(/^main\.c:(\d+):\d+: warning: (.*)$/gm)];
+    for (const [, l, m] of all.slice(0, 2)) parts.push(["p", "warn", `Warning, line ${l}: ${m}`]);
     const d = el("details");
-    d.append(el("summary", "", "Compiler warnings"), el("pre", "", T.warn.trim()));
+    d.append(
+      el("summary", "", all.length > 2 ? `All ${all.length} warnings` : "Where in the code"),
+      el("pre", "", T.warn.trim()),
+    );
     parts.push(d);
   }
   tell(...parts);
+}
+/* The language that some code is written in, from signs that the other languages do not have, or nothing when there are none. */
+function looksLike(text) {
+  const has = (r) => r.test(text),
+    score = (...signs) => signs.reduce((n, [r, w]) => n + (has(r) ? w : 0), 0);
+  if (has(/\bSystem\.out\.print|^\s*import\s+java|\bpublic\s+(static\s+|final\s+)*(class|void)\b/m)) return "Java";
+  if (has(/^\s*using\s+System\b|\bConsole\.(Write|Read)/m)) return "C#";
+  if (has(/^\s*package\s+\w+\s*$|\bfmt\.\w+\(/m)) return "Go";
+  if (has(/\bfn\s+\w+\s*\(|\bprintln!\s*\(|\blet\s+mut\b/)) return "Rust";
+  if (
+    has(
+      /#\s*include\s*<(iostream|vector|string|map|set|queue|stack|list|array|algorithm|memory|utility|functional|unordered_\w+|\w*stream|iomanip|bits\/stdc\+\+\.h|c(stdio|stdlib|string|math|stdint|assert))>|\bstd::|\busing\s+namespace\b|\bcout\s*<<|\bcin\s*>>|\btemplate\s*<|^\s*(public|private|protected)\s*:/m,
+    )
+  )
+    return "C++";
+  const c = score(
+      [/^\s*#\s*(include|define)\b/m, 3],
+      [/\b(int|void)\s+main\s*\(/, 3],
+      [/\b(printf|scanf|malloc)\s*\(/, 1],
+      [
+        /^\s*(const\s+|unsigned\s+|static\s+)*(int|char|void|float|double|long|short|struct\s+\w+)\s+\**\w+\s*[(=;[,]/m,
+        2,
+      ],
+      [/[;{]\s*$/m, 1],
+    ),
+    p = score(
+      [/^\s*(async\s+)?(def|class)\s+\w+.*:\s*(#.*)?$/m, 3],
+      [/^\s*(if|elif|else|for|while|with|try|except|finally)\b[^;{}]*:\s*(#.*)?$/m, 3],
+      [/^\s*(import\s+[\w., ]+|from\s+[\w.]+\s+import\s+[^;]+)$/m, 3],
+      [/^\s*print\s*\(.*\)\s*(#.*)?$/m, 3],
+      [/^\w+\s*=[^=;]+$/m, 2],
+    );
+  if (has(/\bconsole\.log\(|\bdocument\.\w+|^\s*(let|const|var)\s+\w+\s*=|^\s*function\s+\w+\s*\(/m))
+    return "JavaScript";
+  return c > p && c > 2 ? "C" : p > c && p > 1 ? "Python" : "";
+}
+/* After code that did not compile: says so when it is written in another language, and offers to run it where it belongs. */
+function wrongTab(r) {
+  const is =
+      r.compile == null || r.dead || /bug in Stepframe|recording is too large/.test(r.compile)
+        ? ""
+        : looksLike(code.value),
+    tab = lang === "c" ? "C" : "Python";
+  if (!is || is === tab) return [];
+  if (is !== "C" && is !== "Python")
+    return [el("p", "wrong", `This looks like ${is}. Stepframe runs only C and Python.`)];
+  const p = el("p", "wrong", `This looks like ${is}, but the ${tab} tab is open. `),
+    b = el("button", "", `Run it as ${is}`);
+  b.onclick = () => {
+    const text = code.value;
+    store.set("code." + lang, EXAMPLES[lang][0][1]);
+    store.set("stops." + lang, "");
+    setLang(is === "C" ? "c" : "python");
+    replaceCode(text, "your code");
+    run();
+  };
+  p.append(b);
+  return [p];
 }
 /* A few words for someone who has just arrived. They stay until the reader hides them or runs something. */
 let hello = "";
@@ -960,7 +1009,7 @@ function greeting() {
   if (hello !== "link") p.append(el("b", "", "See what every line of C or Python does to memory."), " ");
   p.append(
     hello === "fresh"
-      ? "This example has already run. Press Play or Next to watch it, or put in your own code and press Run. "
+      ? "This example has already run. Press Play or Next to watch it, or put in your own code and press Run. Click a value to see each time it changed. "
       : "This program came from a share link. Press Play or Next to watch it, or change it and press Run. ",
     b,
   );
@@ -1004,7 +1053,7 @@ function render() {
   }
   output(s, p);
   messages(s, last);
-  $("#peek").hidden = true;
+  look?.place ? showLook() : closeLook();
   const src = code.value.slice(starts[s.l - 1], starts[s.l] ? starts[s.l] - 1 : undefined).trim();
   $("#now").textContent = `${s.l}: ${src}`;
   changes = [];
@@ -1113,6 +1162,7 @@ function grid(o) {
   };
   const G = {
     bd,
+    label,
     ptrs: [],
     paint() {
       const t = (st.t = bd.scrollTop),
@@ -1161,6 +1211,7 @@ function grid(o) {
             G.ptrs.push({ el: d.firstChild, to: v.to, ts: v.ts, ag: v.ag });
           } else d.textContent = v.s;
           d.title = describe(label(i), v);
+          if (v.place) d.place = { ...v.place, name: label(i) };
           bi.append(d);
         }
       }
@@ -1186,6 +1237,28 @@ function grid(o) {
         top: clamp(y, b.top, b.bottom),
         bottom: clamp(y + RH, b.top, b.bottom),
       };
+    },
+    /* where an arrow may touch element i from below: the middle of its lower edge. last: nothing is drawn under it */
+    cell(i) {
+      const b = bd.getBoundingClientRect(),
+        r = Math.floor(i / cols),
+        c = i % cols,
+        m = b.left + x[c] + cw[c] / 2 - bd.scrollLeft,
+        y = b.top + (r + 1) * RH - bd.scrollTop;
+      return {
+        i,
+        g: G,
+        x: m,
+        y,
+        first: !i,
+        last: r === rows - 1 && !over,
+        seen: m > b.left && m < b.right && y > b.top + RH - 4 && y < b.top + vis * RH + 4,
+      };
+    },
+    /* keeps room under the last row for this many arrows side by side. It is never taken back, so nothing moves twice. */
+    room(n) {
+      if (n > (st.under || 0)) st.under = n;
+      if (st.under) g.style.marginBottom = 9 + 6 * st.under + "px";
     },
     /* the whole row that holds element i */
     row(i) {
@@ -1659,6 +1732,7 @@ function cArray(t, n, r, off, avail, key, path) {
           p = off + i * z + q[1],
           v = brief(q[2], r, p, q[3]);
         v.chg = differs(r, p, size(q[2], q[3]));
+        v.place = { ...r.place, off: p, t: q[2], f: q[3] };
         return v;
       },
     });
@@ -1669,6 +1743,8 @@ function cArray(t, n, r, off, avail, key, path) {
         s: got * z,
         row: inner ? T.types[d.t].s : T.types[cols[0][2]].s,
         rect: (a) => (a === r.a + off ? G.row(0) : G.rect(at(a - r.a - off))),
+        cell: (a) => G.cell(at(a - r.a - off)),
+        size: (a) => size(cols[at(a - r.a - off) % cols.length][2]),
       },
     );
   } else {
@@ -1705,6 +1781,7 @@ function cArray(t, n, r, off, avail, key, path) {
       get: (i) => {
         const v = one(i);
         v.chg = differs(r, off + i * z, z);
+        v.place = { ...r.place, off: off + i * z, t };
         return v;
       },
     });
@@ -1713,6 +1790,8 @@ function cArray(t, n, r, off, avail, key, path) {
       s: got * z,
       row: z,
       rect: (a) => (a === r.a + off ? G.row(0) : G.rect(Math.floor((a - r.a - off) / z))),
+      cell: down ? null : (a) => G.cell(Math.floor((a - r.a - off) / z)),
+      size: () => z,
     });
   }
   box.append(b);
@@ -1744,6 +1823,7 @@ function cVar(name, t, r, off, avail, key, path, f) {
     h = el("span", "nm", name),
     where = mode === "values" ? "" : el("span", "ad", hex(r.a + off));
   h.title = `${name}\n${d.n}, ${plural(d.s, "byte")} at ${hex(r.a + off)}`;
+  h.place = { ...r.place, off, t, f, name: path };
   if (isAgg(t)) {
     const top = el("div");
     top.append(h, " ", el("span", "ty", d.n), " ", where);
@@ -1757,6 +1837,7 @@ function cVar(name, t, r, off, avail, key, path, f) {
     chg = differs(r, off, size(t, f)),
     x = el("span", "v" + (v.un ? " un" : "") + (v.p ? " p" : "") + (chg ? " chg" : ""));
   x.title = describe(path, v);
+  x.place = h.place;
   if (chg) changes.push(`${path} is ${v.s}`);
   if (v.to) {
     x.append(el("span", "dot"));
@@ -1779,9 +1860,13 @@ function drawC(s, p, F, H, fw, hw) {
     for (const r of regions(p)) before.set(r.a + ":" + r.s, r);
     for (const b of p.h) if (!b[3]) before.set(b[1] + ":" + b[2], { a: b[1], s: b[2], m: b[4] });
   }
-  const list = (vs, box, key) => {
-    for (const x of vs)
-      box.append(cVar(x[0], x[2], { a: x[1], s: T.types[x[2]].s, m: x[3] }, 0, fw - 28, key + x[0] + x[1], x[0]));
+  const list = (vs, box, key, c) => {
+    for (const x of vs) {
+      const place = { ...(c == null ? { g: 1 } : x[5] === "static" ? { fixed: 1 } : { c }), a: x[1], n: x[0] };
+      box.append(
+        cVar(x[0], x[2], { a: x[1], s: T.types[x[2]].s, m: x[3], place }, 0, fw - 28, key + x[0] + x[1], x[0]),
+      );
+    }
   };
   if (s.g.length) {
     const b = el("section", "frame");
@@ -1795,27 +1880,36 @@ function drawC(s, p, F, H, fw, hw) {
       h = el("h3", "", f.n + "() ");
     h.append(el("i", "", "line " + f.l));
     b.append(h);
-    list(f.v, b, "f" + i);
+    list(f.v, b, "f" + i, f.c);
     if (f.r != null) {
       const r = el("div", "var");
       r.append(el("span", "nm p", "return value"), el("span", "v", f.r));
       b.append(r);
       changes.push(`${f.n} returns ${f.r}`);
     }
-    if (mode !== "values")
-      [
-        ["saved rbp", 0],
-        ["return address", 8],
-      ].forEach(([n, o]) => {
-        const r = { a: f.fp, s: 16, m: f.s },
-          u = read(r, o, 8),
-          w = el("div", "var"),
-          v = el("span", "v p", mode === "bytes" ? hexBytes(u) : hex(big(u)));
-        v.title = `${n} of ${f.n}() = ${hex(big(u))}\n8 bytes at ${hex(f.fp + o)}`;
-        if (differs(r, o, 8)) v.classList.add("chg");
-        w.append(el("span", "ty", n), v, el("span", "ad", hex(f.fp + o)));
-        b.append(w);
-      });
+    /* The two values that every call saves below its variables. In the Values view they show only once the program has written over them. */
+    for (const [n, off] of [
+      ["saved rbp", 0],
+      ["return address", 8],
+    ]) {
+      const r = { a: f.fp, s: 16, m: f.s },
+        lost = !equal({ m: f.o }, r, off, 8);
+      if (mode === "values" && !lost) continue;
+      const u = read(r, off, 8),
+        w = el("div", "var saved" + (lost ? " lost" : "")),
+        to = off && T.funcs[addrOf(u)],
+        v = el("span", "v p", mode === "bytes" ? hexBytes(u) : hex(big(u)) + (to ? ` ${to}()` : ""));
+      v.title = `${n} of ${f.n}() = ${hex(big(u))}\n8 bytes at ${hex(f.fp + off)}`;
+      v.place = { c: f.c, saved: 1, off, name: `${n} of ${f.n}()` };
+      if (differs(r, off, 8)) {
+        v.classList.add("chg");
+        changes.push(`the ${n} is ${hex(big(u))}`);
+      }
+      w.append(el("span", "ty", n), v);
+      if (lost) w.append(el("span", "over", "overwritten"));
+      if (mode !== "values") w.append(el("span", "ad", hex(f.fp + off)));
+      b.append(w);
+    }
     F.append(b);
   });
   capped(heapOrder(s, rs), H, (b) => {
@@ -1823,7 +1917,7 @@ function drawC(s, p, F, H, fw, hw) {
       t = M.block.get(b[0]),
       d = t != null && T.types[t],
       n = d ? Math.floor(b[2] / d.s) : 0,
-      r = { a: b[1], s: b[2], m: b[4], heap: 1 },
+      r = { a: b[1], s: b[2], m: b[4], heap: 1, place: { h: b[0] } },
       h = el("h3"),
       key = "h" + b[0],
       path = "heap";
@@ -1932,10 +2026,11 @@ function drawPython(s, p, F, H, fw, hw) {
           : { s: "…", full: "not kept: there are too many objects", un: 1 }
         : { s: v[1], full: v[1], info: v[0] };
   const width = (v) => (v == null ? 1 : typeof v === "number" ? 2 : v[1].length);
-  const slot = (name, v, chg, own) => {
+  const slot = (name, v, chg, place, own) => {
     const c = value(v),
       x = el("span", "v" + (chg ? " chg" : "") + (c.un ? " un" : ""));
     x.title = describe(name, c);
+    x.place = { ...place, name };
     if (chg) changes.push(`${name} is ${c.s}`);
     if (c.to) {
       x.append(el("span", "dot"));
@@ -1961,7 +2056,9 @@ function drawPython(s, p, F, H, fw, hw) {
       const r = el("div", "var"),
         n = el("span", "nm" + (ret ? " p" : ""), k);
       n.title = k;
-      r.append(n, slot(k, v, was && was.get(k) !== J(v)));
+      const x = slot(k, v, was && was.get(k) !== J(v), { c: f.c, n: k, all: !f.n });
+      n.place = x.place;
+      r.append(n, x);
       if (mode === "addr" && typeof v === "number") r.append(el("span", "ad", hex(v)));
       b.append(r);
     }
@@ -2034,7 +2131,10 @@ function drawPython(s, p, F, H, fw, hw) {
         note: `Each row is its own ${node(rows[0]).t}`,
         get: (_, r, c) => {
           const v = value(item(node(rows[r]), c));
-          if (v) v.chg = !!old?.has(rows[r]) && chg(oldAt(r, c), item(node(rows[r]), c));
+          if (v) {
+            v.chg = !!old?.has(rows[r]) && chg(oldAt(r, c), item(node(rows[r]), c));
+            v.place = { id: rows[r], k: c, t: node(rows[r]).t };
+          }
           return v;
         },
       });
@@ -2066,7 +2166,10 @@ function drawPython(s, p, F, H, fw, hw) {
         first,
         get: (i) => {
           const v = value(item(n, i));
-          if (v) v.chg = chg(was(i), item(n, i));
+          if (v) {
+            v.chg = chg(was(i), item(n, i));
+            if (/^(list|tuple)$/.test(n.b)) v.place = { id, k: i, t: n.t }; // the items of a set have no fixed places
+          }
           return v;
         },
       });
@@ -2105,6 +2208,7 @@ function drawPython(s, p, F, H, fw, hw) {
           get: (_, r, c) => {
             const v = value(item(n, r)[c]);
             v.chg = c === 1 && ch(item(n, r));
+            if (c) v.place = { id, k: J(item(n, r)[0]), t: n.t };
             return v;
           },
         });
@@ -2115,7 +2219,7 @@ function drawPython(s, p, F, H, fw, hw) {
           for (const q of T.chunks[c]) {
             const r = el("div", "var"),
               k = q[0][1].replace(/^['"]|['"]$/g, "");
-            r.append(el("span", "nm", k), slot(k, q[1], ch(q), true));
+            r.append(el("span", "nm", k), slot(k, q[1], ch(q), { id, k: J(q[0]), t: n.t }, true));
             b.append(r);
           }
         o.append(b);
@@ -2168,6 +2272,7 @@ function draw() {
   svg.setAttribute("aria-hidden", "true");
   stage.replaceChildren(F, ...(two ? [H] : []), svg);
   for (const g of grids) g.start();
+  aimAll();
   S.across = F.offsetWidth;
   S.sliding = null;
   const moved = two
@@ -2324,6 +2429,7 @@ $("#mode").onchange = (e) => {
   mode = e.target.value;
   store.set("mode." + lang, mode);
   draw();
+  showLook();
 };
 earlier = lines(store.get("stdin", ""));
 $("#open").onclick = () => $("#file").click();
@@ -2364,12 +2470,7 @@ $("#stage").addEventListener("pointerleave", (e) => e.pointerType !== "touch" &&
 $("#stage").addEventListener("click", (e) => matchMedia("(hover:none)").matches && trace(e.target));
 $("#stage").addEventListener("click", (e) => {
   const x = e.target.closest(".v,.cell,.nm");
-  if (!x?.title) return;
-  const k = $("#peek"),
-    b = el("button", "", "Close");
-  b.onclick = () => (k.hidden = true);
-  k.replaceChildren(x.title, b);
-  k.hidden = false;
+  if (x?.title) openLook(x);
 });
 /* The Arrow style menu, under the editor. Picking a style closes it. The arrow keys only try styles out, so for a keyboard it is Enter or Space that closes it. */
 {
@@ -2522,7 +2623,7 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     return run();
   }
-  if (e.key === "Escape") $("#peek").hidden = true;
+  if (e.key === "Escape") closeLook();
   if (
     !T ||
     $("#about").open ||
@@ -2563,7 +2664,7 @@ async function squeeze(bytes, how) {
     out.push(value);
   }
 }
-async function makeLink() {
+async function makeLink(embed) {
   const d = { l: lang, c: code.value };
   if (typed.length) d.i = typed.map((l) => l + "\n").join("");
   if (ended) d.e = 1;
@@ -2575,7 +2676,11 @@ async function makeLink() {
   let s = "";
   for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768));
   return (
-    location.origin + location.pathname + "#s=" + btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+    location.origin +
+    location.pathname +
+    (embed ? "?embed" : "") +
+    "#s=" +
+    btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
   );
 }
 /* Returns what a link holds, or null when it is damaged. Nothing in it is trusted: each part is checked. */
@@ -2619,7 +2724,7 @@ async function openLink() {
   paint();
   clear();
   cap = d.m;
-  hello = store.get("met") ? "link" : "link-fresh";
+  hello = EMBED ? "" : store.get("met") ? "link" : "link-fresh";
   store.set("met", "1");
   const start = () => run(true, { given: { typed: lines(d.i), ended: d.e }, to: d.s });
   job ? (next = start) : await start();
@@ -2637,7 +2742,35 @@ addEventListener("hashchange", openLink);
       box.hidden = true;
       b.setAttribute("aria-expanded", "false");
     };
-  $("#shareit").hidden = !("CompressionStream" in self);
+  $("#shareit").hidden = EMBED || !("CompressionStream" in self);
+  /* In a frame there is one link instead: the same code, at the same step, on the full page */
+  $("#full").hidden = !EMBED || !("CompressionStream" in self);
+  $("#full").onclick = async (e) => {
+    e.preventDefault();
+    const w = open("about:blank", "_blank"); // opened first, because a browser only allows it right after a click
+    const url = await makeLink().catch(() => location.pathname);
+    w ? (w.location.href = url) : (location.href = url);
+  };
+  const copy = async (text) => {
+    field.value = text;
+    field.focus();
+    field.select();
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  $("#embed").onclick = async () => {
+    const url = await makeLink(true),
+      ok = await copy(
+        `<iframe src="${url}" title="Stepframe" width="100%" height="560" style="border:1px solid #ccc;border-radius:6px" loading="lazy"></iframe>`,
+      );
+    say(
+      `${ok ? "Copied." : "Copy this."} Paste it into the HTML of a web page to show this code there, ready to step through.`,
+    );
+  };
   b.onclick = async () => {
     if (!box.hidden) return shut();
     let url;
@@ -2648,16 +2781,9 @@ addEventListener("hashchange", openLink);
     }
     box.hidden = false;
     b.setAttribute("aria-expanded", "true");
-    field.hidden = !url;
+    field.hidden = $("#embed").hidden = !url;
     if (!url) return say("This code is too large for a link. Send the file instead.");
-    field.value = url;
-    field.focus();
-    field.select();
-    let ok = false;
-    try {
-      await navigator.clipboard.writeText(url);
-      ok = true;
-    } catch {}
+    const ok = await copy(url);
     say(
       `${ok ? "Copied." : "Copy this link."} It opens this code${typed.length ? " and its input" : ""}${T && !$("#stage").classList.contains("old") ? ` at step ${num(at + 1)}` : ""}. The code is in the link itself and is not stored anywhere.${url.length > 8000 ? ` At ${num(url.length)} characters, some chat apps will cut it short.` : ""}`,
     );
@@ -2764,7 +2890,7 @@ setLang(store.get("lang") === "python" ? "python" : "c");
 openLink().then((opened) => {
   if (opened) return;
   if (fresh) {
-    hello = "fresh";
+    if (!EMBED) hello = "fresh";
     store.set("met", "1");
     run(true).then(() => {
       if (T) go(T.steps.length - 12);

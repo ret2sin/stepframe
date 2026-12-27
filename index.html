@@ -8,7 +8,7 @@
 <meta name="description" content="See what every line of C or Python does to memory. Runs in your browser, with no limit on the length of the code and room for large arrays.">
 <meta property="og:type" content="website"><meta property="og:image" content="https://ret2sin.dev/stepframe/docs/social.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Stepframe showing a C function beside the linked list it builds"><meta name="twitter:card" content="summary_large_image">
 <meta property="og:title" content="Stepframe"><meta property="og:description" content="See what every line of C or Python does to memory.">
-<script>/* before the first paint, so a chosen theme never flashes */ try { const t = localStorage.getItem("sf.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.look = t; } catch {}</script>
+<script>/* before the first paint, so a chosen theme never flashes */ try { const t = !/[?&]embed/.test(location.search) && localStorage.getItem("sf.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.look = t; } catch {}</script>
 <style>
 /* Each colour has one meaning: green ran, orange runs next, yellow changed, blue points somewhere, red went wrong. */
 :root {
@@ -210,6 +210,9 @@ h1 {
   margin: 8px 2px 0;
   font-size: 13px;
   line-height: 1.4;
+}
+#sharebox button {
+  margin-top: 8px;
 }
 #link {
   width: 100%;
@@ -840,6 +843,17 @@ main {
   padding: 4px 10px;
   margin: 0 0 4px;
 }
+#msg .wrong {
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+#msg .wrong button {
+  min-height: 28px;
+  margin-left: 4px;
+}
+#msg .warn {
+  color: var(--next);
+}
 #msg pre {
   margin: 0;
   font: 13px/18px var(--mono);
@@ -943,6 +957,23 @@ main {
 }
 #arrows.focus .hot:not(.tip) {
   stroke-width: 2.5;
+}
+.v,
+.g .cell,
+.nm[title] {
+  cursor: pointer;
+}
+.saved.lost .v {
+  color: var(--bad);
+  background: var(--badbg);
+}
+.over {
+  color: var(--bad);
+  font-size: 12px;
+}
+.v .at {
+  margin-right: 7px;
+  color: var(--dim);
 }
 .g.one .hd,
 .g.one .co {
@@ -1189,19 +1220,74 @@ h3 .ad {
   background: var(--pane);
   border: 1px solid var(--ink);
   border-radius: 4px;
-  padding: 8px 40px 8px 12px;
-  max-height: 40%;
+  padding: 10px 12px;
+  max-height: 45%;
   overflow: auto;
+}
+#peek .now {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+#peek pre {
+  flex: 1;
+  min-width: 0;
+  max-height: 120px;
+  overflow: auto;
+  margin: 0;
   font: 13px/19px var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 #peek button {
-  position: absolute;
-  right: 6px;
-  top: 6px;
   min-height: 26px;
   padding: 0 9px;
+}
+#peek button[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+#peek .moves {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+#peek .said {
+  margin: 0 6px 0 0;
+}
+#peek .chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+#peek .chips button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+}
+#peek .chips b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 13px/19px var(--mono);
+}
+#peek .chips i,
+#peek .more {
+  flex: none;
+  color: var(--dim);
+  font-size: 12px;
+  font-style: normal;
+}
+#peek .chips .on {
+  background: var(--chg);
+}
+#peek .chips .on i {
+  color: inherit;
 }
 
 dialog {
@@ -1452,6 +1538,63 @@ kbd {
     min-height: 36px;
   }
 }
+/* Inside a frame on another page: only what is needed to run the code and step through it */
+.embed :is(.seg, #examples, .opt, #more, #help, #theme, .pick, #split, #tall) {
+  display: none;
+}
+.embed header h1 {
+  font-size: 0;
+  gap: 0;
+}
+.embed #full {
+  margin-left: auto;
+  color: var(--ptr);
+  font-size: 14px;
+}
+.embed main {
+  gap: 10px;
+}
+@media (min-width: 600px) and (max-width: 860px) {
+  .embed body {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  .embed main {
+    flex: 1;
+    display: grid;
+    grid-template: auto auto minmax(0, 1fr) auto 96px auto / minmax(0, 1fr) minmax(0, 1.2fr);
+  }
+  .embed #ed {
+    grid-area: 1/1/4/2;
+    height: auto;
+    min-height: 0;
+  }
+  .embed .key {
+    grid-area: 4/1/5/2;
+  }
+  .embed .io {
+    grid-area: 5/1/6/2;
+    min-height: 0;
+    margin: 0;
+  }
+  .embed #msg {
+    grid-area: 1/2/2/3;
+    max-height: 190px;
+  }
+  .embed #memh {
+    grid-area: 2/2/3/3;
+  }
+  .embed #view {
+    grid-area: 3/2/6/3;
+    min-height: 0;
+    overflow: auto;
+  }
+  .embed #bar {
+    grid-area: 6/1/7/3;
+    position: static;
+  }
+}
 </style>
 </head>
 <body>
@@ -1478,7 +1621,8 @@ kbd {
   <button id="run" title="Ctrl+Enter">Run</button>
   <select id="examples" aria-label="Load an example"></select>
   <button id="open" class="opt">Open file</button><input id="file" type="file" accept=".c,.h,.py,.txt" hidden aria-label="Open file">
-  <div id="shareit" class="opt"><button id="share" aria-expanded="false" aria-controls="sharebox">Share</button><div id="sharebox" hidden><input type="text" id="link" readonly aria-label="Share link"><p id="shared" role="status"></p></div></div>
+  <div id="shareit" class="opt"><button id="share" aria-expanded="false" aria-controls="sharebox">Share</button><div id="sharebox" hidden><input type="text" id="link" readonly aria-label="Share link"><p id="shared" role="status"></p><button id="embed">Copy code to embed it</button></div></div>
+  <a id="full" href="./" target="_blank" hidden>Open in Stepframe</a>
   <button id="more" aria-expanded="false">More</button>
   <button id="help" class="push">Help</button>
   <button id="theme"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><mask id="moon"><rect x="-6" y="-6" width="36" height="36" fill="#fff"/><circle class="bite" cx="26" cy="2" r="7.5" fill="#000"/></mask>
@@ -1489,7 +1633,7 @@ kbd {
     <div id="ed"><div id="edin"><div id="gut"><i class="band ran"></i><i class="band next"></i><div id="nums"></div>
       <svg id="flow" aria-hidden="true"><defs><linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0"/><stop offset="1"/></linearGradient></defs><path id="rail"/><circle id="dot" cx="17" r="3.5"/><path id="tip0" d="M0 0L-10 5.5Q-7.5 0 -10 -5.5Z"/><path id="tip" d="M0 0L-10 5.5Q-7.5 0 -10 -5.5Z"/></svg></div><div id="wrap"><i class="band ran"></i><i class="band next"></i><i class="box ran"></i><i class="box next"></i><pre id="wide" aria-hidden="true"></pre><pre id="hl" aria-hidden="true"></pre>
       <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Code" aria-describedby="edhelp"></textarea></div></div></div>
-    <span id="edhelp" class="sr">Tab indents. Press Escape, then Tab, to leave the editor. F9 sets a breakpoint on the current line.</span>
+    <span id="edhelp" class="sr">Tab indents. Press Escape, then Tab, to leave the editor. F9 sets a breakpoint on the current line. Control and slash turn lines into comments.</span>
     <div class="key"><span><b style="background:var(--ran)"></b>Just ran</span><span><b style="background:var(--next)"></b>Runs next</span><span><b style="background:var(--chg)"></b>Changed</span><span><b style="background:var(--ptr);border-radius:50%"></b>Points to</span>
       <div class="pick"><button id="pick" title="Arrow style" aria-expanded="false" aria-controls="styles">Arrow style</button><div id="styles" role="group" aria-label="Arrow style" hidden></div></div></div>
     <button id="tall" title="Drag to resize. Double-click to reset." aria-label="Resize the output. Use the up and down arrow keys."></button>
@@ -1518,15 +1662,15 @@ kbd {
     <li>Large arrays wrap into numbered rows and scroll in place. <b>Go to index</b> jumps to one element.</li>
     <li>Click a line number to set a breakpoint, then jump between the times that line runs.</li>
     <li>Point at a pointer or an object, or tap it, to pick out its arrows.</li>
-    <li>Click any value to read all of it, with its type and address.</li>
+    <li>Click any value or name to see each time it changed, and to go to that step.</li>
     <li>When the program asks for input, it stops and waits for you to type.</li>
     <li>A question mark is memory that nothing was stored in yet.</li>
   </ul>
   <h3>Keys</h3>
-  <dl><dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Run, or stop</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back and Next, outside the editor</dd><dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous and next breakpoint</dd><dt><kbd>Space</kbd></dt><dd>Play or pause, when no button is selected</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First and last step</dd><dt><kbd>F9</kbd></dt><dd>Breakpoint on the current line</dd><dt><kbd>Esc</kbd></dt><dd>Leave the editor</dd></dl>
+  <dl><dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Run, or stop</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back and Next, outside the editor</dd><dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous and next breakpoint</dd><dt><kbd>Space</kbd></dt><dd>Play or pause, when no button is selected</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First and last step</dd><dt><kbd>F9</kbd></dt><dd>Breakpoint on the current line</dd><dt><kbd>Ctrl</kbd> <kbd>/</kbd></dt><dd>Turn lines into comments, or back</dd><dt><kbd>Esc</kbd></dt><dd>Leave the editor</dd></dl>
   <h3>C</h3>
-  <p>C runs in an interpreter made for this page, not in gcc. It follows C17 with the common GNU extensions, and uses the type sizes, struct layout and stack direction of 64-bit Linux. It also reports mistakes that real C lets pass: indexes outside an array, memory used after free, values read before they were set, and text that overflows its buffer.</p>
-  <p>Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported. Files that a program opens exist only in memory.</p>
+  <p>C runs in an interpreter made for this page, not in gcc. It follows C17 with the common GNU extensions, and uses the type sizes, struct layout and stack layout of 64-bit Linux. It also reports mistakes that real C lets pass: indexes outside an array, memory used after free, values read before they were set, and text that overflows its buffer. If a return address is overwritten, it shows in red below the variables.</p>
+  <p>Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported. Files that a program opens exist only in memory. <code>system()</code> and <code>exec</code> start nothing: they print what would have run.</p>
   <h3>Python</h3>
   <p>Python is CPython 3.14, compiled for browsers by Pyodide. It has the standard library, but not packages such as numpy. <code>sleep()</code> returns at once. Threads, other processes and the network do not work here.</p>
   <h3>Limits</h3>
@@ -1538,8 +1682,10 @@ kbd {
   <h3>Credits</h3>
   <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0) and <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
 </dialog>
-<script src="examples.js?v=5d0916beef"></script>
-<script src="layout.js?v=5d0916beef"></script>
-<script src="app.js?v=5d0916beef"></script>
+<script src="examples.js?v=23ba5e190d"></script>
+<script src="layout.js?v=23ba5e190d"></script>
+<script src="history.js?v=23ba5e190d"></script>
+<script src="app.js?v=23ba5e190d"></script>
+<script src="keys.js?v=23ba5e190d"></script>
 </body>
 </html>
