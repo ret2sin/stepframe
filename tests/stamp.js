@@ -7,7 +7,8 @@ const fs = require("fs"),
   root = path.join(__dirname, ".."),
   read = (f) => fs.readFileSync(path.join(root, f), "utf8").replace(/\r\n/g, "\n"),
   hash = require("crypto").createHash("sha256");
-for (const f of ["examples.js", "app.js", "cvm.js", "pyworker.js", "pytrace.txt"]) hash.update(f + "\n" + read(f));
+for (const f of ["examples.js", "layout.js", "app.js", "cvm.js", "pyworker.js", "pytrace.txt"])
+  hash.update(f + "\n" + read(f));
 const stamp = hash.digest("hex").slice(0, 10),
   page = read("index.html"),
   want = page.replace(/<script src="(\w+\.js)[^"]*">/g, `<script src="$1?v=${stamp}">`);

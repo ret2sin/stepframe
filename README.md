@@ -18,6 +18,7 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 - **Large arrays stay readable.** They wrap into numbered rows and scroll in place, and you can jump to any index.
 - **There is no limit on the length of your code.** A program of 1 MB still runs.
 - **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. When a return address is overwritten, you see it happen.
+- **Data keeps its shape.** A linked list is a row, a tree branches out from its root, and the chains of a hash table are rows beside it. Boxes stay where they are while the program changes the arrows between them, and arrows go around boxes, not over them. Point at a pointer or an object to pick out its arrows.
 - **You can see raw memory.** C values can be shown with their addresses, or byte by byte.
 - **It asks when the program asks.** At `scanf` or `input()` the program stops, and you type the answer.
 - **It plays by itself.** Press Play, choose a speed, and set breakpoints to stop at.

@@ -903,12 +903,15 @@ main {
   gap: 10px;
 }
 #hp {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 22px 36px;
-  align-items: flex-start;
-  align-content: flex-start;
+  position: relative;
   min-width: 0;
+}
+#hp > * {
+  position: absolute;
+}
+#hp > .lit > :last-child {
+  border-color: var(--ptr);
+  box-shadow: 0 0 0 1px var(--ptr);
 }
 #arrows {
   position: absolute;
@@ -922,16 +925,28 @@ main {
   fill: none;
   stroke: var(--ptr);
   stroke-width: 1.5;
-  opacity: 0.7;
-}
-#arrows .hot {
-  stroke-width: 3;
-  opacity: 1;
+  opacity: 0.8;
 }
 #arrows .tip {
   fill: var(--ptr);
   stroke: none;
   opacity: 1;
+}
+#arrows .back {
+  opacity: 0.42;
+}
+#arrows.focus path {
+  opacity: 0.12;
+}
+#arrows.focus .hot {
+  opacity: 1;
+}
+#arrows.focus .hot:not(.tip) {
+  stroke-width: 2.5;
+}
+.g.one .hd,
+.g.one .co {
+  display: none;
 }
 .empty {
   color: var(--dim);
@@ -1502,6 +1517,7 @@ kbd {
   <ul>
     <li>Large arrays wrap into numbered rows and scroll in place. <b>Go to index</b> jumps to one element.</li>
     <li>Click a line number to set a breakpoint, then jump between the times that line runs.</li>
+    <li>Point at a pointer or an object, or tap it, to pick out its arrows.</li>
     <li>Click any value to read all of it, with its type and address.</li>
     <li>When the program asks for input, it stops and waits for you to type.</li>
     <li>A question mark is memory that nothing was stored in yet.</li>
@@ -1522,7 +1538,8 @@ kbd {
   <h3>Credits</h3>
   <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0) and <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
 </dialog>
-<script src="examples.js?v=3685bfaa83"></script>
-<script src="app.js?v=3685bfaa83"></script>
+<script src="examples.js?v=f1e56487d2"></script>
+<script src="layout.js?v=f1e56487d2"></script>
+<script src="app.js?v=f1e56487d2"></script>
 </body>
 </html>

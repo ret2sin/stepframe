@@ -674,6 +674,7 @@ async function run(quietly, { given, again, to = 0 } = {}) {
   seen.clear();
   $("#stage").classList.remove("old");
   if (T.lang === "c") prepareC();
+  survey();
   go(to);
   if (again) return;
   if (document.activeElement === code && matchMedia("(pointer:fine)").matches) code.blur();
@@ -1037,6 +1038,7 @@ const wide = (chars) => Math.ceil(chars * CH) + 9,
 /* A cell value is {s: text, full, to: what it points at, ts: size of that, un: never set, p: pointer, chg: changed, info}. */
 const describe = (name, v) => `${name} = ${v.full ?? v.s}${v.info ? "\n" + v.info : ""}`;
 /* o: key, name, get, avail, first (index to scroll to), note, and either n + max (a list) or rows + cols + widths (a table) with heads or label */
+const DOWN = 16; // up to this many pointers are listed downwards, so that each arrow leaves on a row of its own
 function grid(o) {
   const st = seen.get(o.key) || {};
   seen.set(o.key, st);
@@ -1063,14 +1065,14 @@ function grid(o) {
   const total = x.at(-1),
     gutter = table || rows > 1,
     gw = gutter ? wide(String(table ? rows - 1 : o.n).length) + 3 : 0,
-    room = st.tall ? 28 : 8,
+    room = o.column ? DOWN : st.tall ? 28 : 8,
     vis = Math.min(rows, room),
     sb = rows > room ? 12 : 0;
   const over = total + gw + sb + 3 > o.avail,
     bw = over ? Math.max(60, o.avail - gw - 3) : total + sb,
     bh = vis * RH + (over ? 12 : 0);
   const box = el("div"),
-    g = el("div", "g"),
+    g = el("div", "g" + (o.column ? " one" : "")),
     hd = el("div", "hd"),
     gu = el("div", "gu"),
     bd = el("div", "bd"),
@@ -1206,7 +1208,7 @@ function grid(o) {
     const v = o.get(o.first, Math.floor(o.first / cols), o.first % cols);
     if (v) changes.push(`${label(o.first)} is ${v.s}`);
   }
-  if (rows > 8 || over) {
+  if ((rows > 8 && !o.column) || over) {
     const t = el("div", "tools"),
       b = el("button", "", st.tall ? "Shorter" : "Taller"),
       n = el("input");
@@ -1691,11 +1693,11 @@ function cArray(t, n, r, off, avail, key, path) {
         mx = Math.max(mx, v.to ? 2 : v.s.length);
       }
     st.mx = mx;
+    const down = d.k === "ptr" && T.types[d.t].k !== "char" && got > 1 && got <= DOWN;
     [b, G] = grid({
       key,
       name: path,
-      n: got,
-      max: mx,
+      ...(down ? { rows: got, cols: 1, widths: [mx], column: 1, label: (i) => `${path}[${i}]` } : { n: got, max: mx }),
       bytes: z === 1,
       avail,
       note,
@@ -1758,9 +1760,11 @@ function cVar(name, t, r, off, avail, key, path, f) {
   if (chg) changes.push(`${path} is ${v.s}`);
   if (v.to) {
     x.append(el("span", "dot"));
-    sources.push({ el: x.firstChild, to: v.to, ts: v.ts, ag: v.ag });
+    sources.push({ el: x.firstChild, to: v.to, ts: v.ts, ag: v.ag, back: r.heap && S.back.has(f?.[0]) });
   } else x.textContent = v.s;
-  row.append(h, ...(mode === "bytes" ? [] : [el("span", "ty", d.n)]), x, where);
+  /* in an object the arrow, or the name of what it leads to, already says what a pointer is for */
+  const plain = mode === "bytes" || (mode === "values" && r.heap && f && d.k === "ptr" && T.types[d.t].k !== "char");
+  row.append(h, ...(plain ? [] : [el("span", "ty", d.n)]), x, where);
   if (v.to && mode === "addr") where.before(el("span", "ad", v.full), " ");
   targets.push({ a: r.a + off, s: d.s, el: x, row: d.s });
   return row;
@@ -1848,7 +1852,9 @@ function capped(items, H, make) {
   const n = st.all ? items.length : 120;
   for (const x of items.slice(0, n)) {
     const o = make(x);
-    if (o) H.append(o);
+    if (!o) continue;
+    objs.push({ id: Array.isArray(x) ? x[0] : x, el: o });
+    H.append(o);
   }
   if (items.length > n) {
     const b = el("button", "", `Draw ${num(items.length - n)} more`);
@@ -1856,6 +1862,7 @@ function capped(items, H, make) {
       st.all = true;
       draw();
     };
+    objs.push({ id: null, el: b });
     H.append(b);
   }
 }
@@ -1925,14 +1932,14 @@ function drawPython(s, p, F, H, fw, hw) {
           : { s: "…", full: "not kept: there are too many objects", un: 1 }
         : { s: v[1], full: v[1], info: v[0] };
   const width = (v) => (v == null ? 1 : typeof v === "number" ? 2 : v[1].length);
-  const slot = (name, v, chg) => {
+  const slot = (name, v, chg, own) => {
     const c = value(v),
       x = el("span", "v" + (chg ? " chg" : "") + (c.un ? " un" : ""));
     x.title = describe(name, c);
     if (chg) changes.push(`${name} is ${c.s}`);
     if (c.to) {
       x.append(el("span", "dot"));
-      sources.push({ el: x.firstChild, to: c.to });
+      sources.push({ el: x.firstChild, to: c.to, back: own && S.back.has(name) });
     } else x.textContent = c.s;
     return x;
   };
@@ -2035,8 +2042,12 @@ function drawPython(s, p, F, H, fw, hw) {
       rows.forEach((r, i) => targets.push({ id: "o" + r, rect: () => g.row(i * cs) }));
     } else if (n.k === "seq") {
       let mx = 1,
-        first = -1;
-      each(n, (v) => (mx = Math.max(mx, width(v))));
+        first = -1,
+        down = false;
+      each(n, (v) => {
+        mx = Math.max(mx, width(v));
+        if (typeof v === "number") down = L > 1 && L <= DOWN;
+      });
       const was = (i) => (prev?.c && i < prev.n ? item(prev, i) : prev ? null : undefined);
       if (prev?.c)
         for (let k = 0; k < n.c.length && first < 0; k++)
@@ -2049,8 +2060,7 @@ function drawPython(s, p, F, H, fw, hw) {
       const [b] = grid({
         key,
         name,
-        n: L,
-        max: mx,
+        ...(down ? { rows: L, cols: 1, widths: [mx], column: 1, label: (i) => `${name}[${i}]` } : { n: L, max: mx }),
         avail: hw,
         note,
         first,
@@ -2105,7 +2115,7 @@ function drawPython(s, p, F, H, fw, hw) {
           for (const q of T.chunks[c]) {
             const r = el("div", "var"),
               k = q[0][1].replace(/^['"]|['"]$/g, "");
-            r.append(el("span", "nm", k), slot(k, q[1], ch(q)));
+            r.append(el("span", "nm", k), slot(k, q[1], ch(q), true));
             b.append(r);
           }
         o.append(b);
@@ -2116,7 +2126,8 @@ function drawPython(s, p, F, H, fw, hw) {
   });
 }
 
-/* ---------- layout and arrows ---------- */
+/* ---------- the whole drawing ---------- */
+let objs = []; // the heap objects on screen: {id, el}
 function draw() {
   if (!T) return;
   const s = T.steps[at],
@@ -2128,6 +2139,7 @@ function draw() {
   grids = [];
   sources = [];
   targets = [];
+  objs = [];
   F.id = "fr";
   H.id = "hp";
   const w = view.clientWidth - 24 - (view.scrollHeight > view.clientHeight ? 0 : 16),
@@ -2141,7 +2153,11 @@ function draw() {
   stage.style.flexDirection = stacked ? "column" : "row";
   stage.style.gap = stacked ? "28px" : "";
   F.style.maxWidth = fw + "px";
-  F.style.minWidth = Math.min(fw, 190) + "px";
+  /* the variables never get narrower during a run, so the objects beside them do not slide about */
+  const frame = `${w} ${mode} ${stacked}`;
+  if (S.frame !== frame) S.across = 0;
+  S.frame = frame;
+  F.style.minWidth = Math.min(fw, Math.max(190, S.across)) + "px";
   H.style.flex = stacked ? "none" : "1";
   H.style.maxWidth = "100%";
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"),
@@ -2152,229 +2168,36 @@ function draw() {
   svg.setAttribute("aria-hidden", "true");
   stage.replaceChildren(F, ...(two ? [H] : []), svg);
   for (const g of grids) g.start();
+  S.across = F.offsetWidth;
+  S.sliding = null;
+  const moved = two
+    ? place(
+        H,
+        objs,
+        T.lang === "c" ? linksC(s) : linksPython(heapAt(s)),
+        Math.max(hw, H.clientWidth),
+        view.clientHeight,
+      )
+    : [];
   view.scrollTop = y;
   arrows();
-}
-/* Prefer the thing that matches the pointer's type (a Node * points at the whole Node), then the smallest. */
-const rank = (c, q) =>
-  (c.row === q.ts ? 0 : 1e12) + (!c.ag === !q.ag ? 0 : 1e9) + c.row * 1e3 + Math.min(999, c.s / c.row);
-/* Finds a way from one point to another along the gaps between the boxes: the shortest one, where every corner counts as extra length.
-   Each target has its own lane in a gap, so arrows to different things stay apart and arrows to the same thing join.
-   ends: [x, extra, side] for each way into the target. Returns the corners, or null when there is no way through. */
-const CORNER = 34;
-function route(boxes, wide, x0, y1, ends, y2, lane) {
-  const dx = 8 + 5 * lane,
-    dy = 4 + 5 * lane,
-    x1 = Math.min(x0 + dx, wide),
-    order = (a) => [...new Set(a.map(Math.round))].sort((p, q) => p - q),
-    xs = order([
-      x1,
-      ...ends.map((e) => e[0]).filter((x) => x > 2 && x <= wide),
-      ...boxes.flatMap((b) => [b.l - dx, Math.min(b.r + dx, wide)]).filter((x) => x > 2),
-    ]),
-    ys = order([y1, y2, ...boxes.flatMap((b) => [b.t - dy, b.b + dy]).filter((y) => y > 1)]),
-    W = xs.length,
-    goals = new Map(ends.map((e) => [xs.indexOf(Math.round(e[0])), e])),
-    goalY = ys.indexOf(Math.round(y2)),
-    shut = (ax, ay, bx, by) => {
-      const l = Math.min(ax, bx),
-        r = Math.max(ax, bx),
-        t = Math.min(ay, by),
-        b = Math.max(ay, by);
-      return boxes.some((o) => r > o.l - 1 && l < o.r + 1 && b > o.t - 1 && t < o.b + 1);
-    },
-    cost = new Map(),
-    from = new Map(),
-    heap = [],
-    put = (c, k) => {
-      let i = heap.push([c, k]) - 1;
-      for (; i && heap[(i - 1) >> 1][0] > c; i = (i - 1) >> 1) heap[i] = heap[(i - 1) >> 1];
-      heap[i] = [c, k];
-    },
-    take = () => {
-      const top = heap[0],
-        e = heap.pop();
-      if (heap.length) {
-        let i = 0;
-        for (;;) {
-          let c = 2 * i + 1;
-          if (c >= heap.length) break;
-          if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++;
-          if (heap[c][0] >= e[0]) break;
-          heap[i] = heap[c];
-          i = c;
-        }
-        heap[i] = e;
-      }
-      return top;
-    };
-  /* a place is a crossing of two lanes and the direction it was entered in: 0 right, 1 down, 2 left, 3 up; -1 is the target itself */
-  const start = (ys.indexOf(Math.round(y1)) * W + xs.indexOf(Math.round(x1))) * 4;
-  cost.set(start, 0);
-  put(0, start);
-  for (let n = 0; heap.length && n < 20000; n++) {
-    const [c, k] = take();
-    if (c > cost.get(k)) continue;
-    if (k < 0) {
-      const path = [];
-      for (let q = from.get(k); q != null; q = from.get(q)) path.unshift([xs[(q >> 2) % W], ys[((q >> 2) / W) | 0]]);
-      return { path, end: goals.get(-1 - k) };
-    }
-    const d = k & 3,
-      i = (k >> 2) % W,
-      j = ((k >> 2) / W) | 0;
-    const step = (to, w) => {
-      if (w < (cost.get(to) ?? Infinity)) {
-        cost.set(to, w);
-        from.set(to, k);
-        put(w, to);
-      }
-    };
-    if (j === goalY && goals.has(i)) {
-      const e = goals.get(i),
-        way = e[2] === "left" ? 0 : 2;
-      if (d !== (way ^ 2)) step(-1 - i, c + e[1] + (d === way ? 0 : CORNER));
-    }
-    for (let e = 0; e < 4; e++) {
-      if (e === (d ^ 2)) continue;
-      const a = i + [1, 0, -1, 0][e],
-        b = j + [0, 1, 0, -1][e];
-      if (a < 0 || b < 0 || a >= W || b >= ys.length || shut(xs[i], ys[j], xs[a], ys[b])) continue;
-      step((b * W + a) * 4 + e, c + Math.abs(xs[a] - xs[i]) + Math.abs(ys[b] - ys[j]) + (e === d ? 0 : CORNER));
-    }
-  }
-  return null;
-}
-/* Whether a curve made below runs over a box on its way: any but the one it ends at, and its own once it has left. */
-function through(d, boxes, a, b) {
-  const [x0, y0, X, ax, ay, bx, by, x, y] = d.match(/-?[\d.]+(?:e-?\d+)?/g).map(Number),
-    near = boxes.filter((o) => o !== a && o !== b);
-  for (let i = 0; i <= 24; i++) {
-    const t = i / 24,
-      u = 1 - t,
-      px = u * u * u * X + 3 * u * u * t * ax + 3 * u * t * t * bx + t * t * t * x,
-      py = u * u * u * y0 + 3 * u * u * t * ay + 3 * u * t * t * by + t * t * t * y;
-    if (near.some((o) => px > o.l && px < o.r && py > o.t && py < o.b)) return true;
-    if (px > a.l && px < X - 2 && py > a.t && py < a.b) return true;
-  }
-  return false;
-}
-/* A line through these points with its corners rounded. */
-function rounded(p) {
-  p = p.filter((q, i) => !i || q[0] !== p[i - 1][0] || q[1] !== p[i - 1][1]);
-  p = p.filter((q, i) => {
-    const a = p[i - 1],
-      b = p[i + 1];
-    return !a || !b || !((a[0] === q[0] && q[0] === b[0]) || (a[1] === q[1] && q[1] === b[1]));
-  });
-  let d = `M${p[0]}`;
-  for (let i = 1; i < p.length - 1; i++) {
-    const near = (o) => {
-      const len = Math.hypot(o[0] - p[i][0], o[1] - p[i][1]),
-        r = Math.min(10, len / 2) / len;
-      return [p[i][0] + (o[0] - p[i][0]) * r, p[i][1] + (o[1] - p[i][1]) * r];
-    };
-    d += `L${near(p[i - 1])}Q${p[i]} ${near(p[i + 1])}`;
-  }
-  return d + "L" + p.at(-1);
-}
-function arrows() {
-  const svg = $("#arrows");
-  if (!svg) return;
-  svg.replaceChildren();
-  const o = $("#stage").getBoundingClientRect(),
-    box = (e) => e.getBoundingClientRect(),
-    list = [...sources],
-    byId = new Map(targets.filter((t) => t.id).map((t) => [t.id, t])),
-    parts = [...$$("#fr>*,#hp>*")],
-    around = parts.length <= 60, // past this it would take too long, and there is no room between the lines anyway
-    boxes = around
-      ? parts.map((e) => {
-          const r = box(e);
-          return { e, l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top };
-        })
-      : [],
-    wide = o.width - 3,
-    lanes = new Map(),
-    whole = (e) => boxes.find((b) => b.e.contains(e));
-  for (const g of grids) {
-    if (!g.ptrs.length) continue;
-    const b = box(g.bd);
-    for (const q of g.ptrs) {
-      const r = box(q.el);
-      if (r.top >= b.top - 4 && r.bottom <= b.bottom + 4 && r.left >= b.left && r.right <= b.right) list.push(q);
-    }
-  }
-  for (const q of list.slice(0, 400)) {
-    let t = null;
-    if (typeof q.to === "string") t = byId.get(q.to);
-    else
-      for (const c of targets)
-        if (c.a != null && q.to >= c.a && q.to < c.a + Math.max(1, c.s) && (!t || rank(c, q) < rank(t, q))) t = c;
-    if (!t) continue;
-    /* run along the pointer's own row to the edge of its frame or object, then curve through the gap */
-    const a = box(q.el),
-      b = t.rect ? t.rect(q.to) : box(t.el),
-      home = q.el.closest(".frame,.st,.g"),
-      x1 = (a.left + a.right) / 2 - o.left,
-      y1 = (a.top + a.bottom) / 2 - o.top,
-      out = Math.max(x1, (home ? box(home).right : a.right) - o.left);
-    const y2 =
-        (t.head || (t.ag && t.el) ? b.top + Math.min(14, (b.bottom - b.top) / 2) : (b.top + b.bottom) / 2) - o.top,
-      L = b.left - o.left,
-      R = b.right - o.left;
-    let d,
-      x2 = R,
-      dir = -1;
-    if (L > out + 12) {
-      x2 = L;
-      dir = 1;
-      const k = clamp((L - out) / 2, 14, 90);
-      d = `M${x1} ${y1}H${out}C${out + k} ${y1} ${L - k} ${y2} ${L - 7} ${y2}`;
-    } else {
-      const k = Math.min(o.width - 3, Math.max(out, R) + 22 + Math.min(26, Math.abs(y2 - y1) / 8));
-      d = `M${x1} ${y1}H${out}C${k} ${y1} ${k} ${y2} ${R + 7} ${y2}`;
-    }
-    if (around) {
-      const mine = whole(q.el),
-        its = t.el ? whole(t.el) : boxes.find((c) => (L + R) / 2 > c.l && (L + R) / 2 < c.r && y2 > c.t && y2 < c.b);
-      if (mine && its && through(d, boxes, mine, its)) {
-        if (!lanes.has(its)) lanes.set(its, lanes.size % 4);
-        const r = route(
-          boxes,
-          wide,
-          Math.max(out, mine.r),
-          y1,
-          [
-            [its.l - 13, Math.max(0, L - its.l) * 3, "left"],
-            [its.r + 13, Math.max(0, its.r - R) * 3, "right"],
-          ],
-          y2,
-          lanes.get(its),
-        );
-        if (r) {
-          dir = r.end[2] === "left" ? 1 : -1;
-          x2 = dir > 0 ? L : R;
-          d = rounded([
-            [x1, y1],
-            ...r.path.map(([x, y]) => [x, y === Math.round(y1) ? y1 : y === Math.round(y2) ? y2 : y]),
-            [x2 - 7 * dir, y2],
-          ]);
-        }
-      }
-    }
-    const line = document.createElementNS(svg.namespaceURI, "path"),
-      tip = document.createElementNS(svg.namespaceURI, "path"),
-      host = q.el.parentElement;
-    line.setAttribute("d", d);
-    tip.setAttribute("class", "tip");
-    tip.setAttribute("d", `M${x2} ${y2}l${-8 * dir} -4.5v9z`);
-    svg.append(line, tip);
-    host.onmouseenter = () => line.classList.add("hot");
-    host.onmouseleave = () => line.classList.remove("hot");
+  /* a box that has to make room slides there, and its arrows follow once it has arrived */
+  if (moved.length && !flow.calm.matches && !(playing && +$("#speed").value > 5)) {
+    const slides = moved.map(([e, dx, dy]) =>
+      e.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }], {
+        duration: 220,
+        easing: "cubic-bezier(.2,.8,.2,1)",
+      }),
+    );
+    svg.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], 340);
+    S.sliding = svg;
+    Promise.allSettled(slides.map((x) => x.finished)).then(() => {
+      if (S.sliding !== svg) return;
+      S.sliding = null;
+      arrows();
+    });
   }
 }
-
 /* ---------- wiring ---------- */
 /* The last code of the reader's own that something else replaced stays in the Examples list. */
 function listExamples() {
@@ -2535,6 +2358,10 @@ ed.addEventListener("mousedown", (e) => {
     code.focus();
   }
 });
+/* Pointing at a pointer or an object picks out its arrows. On a touch screen a tap does. */
+$("#stage").addEventListener("pointerover", (e) => e.pointerType !== "touch" && trace(e.target));
+$("#stage").addEventListener("pointerleave", (e) => e.pointerType !== "touch" && trace(null));
+$("#stage").addEventListener("click", (e) => matchMedia("(hover:none)").matches && trace(e.target));
 $("#stage").addEventListener("click", (e) => {
   const x = e.target.closest(".v,.cell,.nm");
   if (!x?.title) return;

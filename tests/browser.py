@@ -78,6 +78,27 @@ with sync_playwright() as p:
     }""")
     check("pointer arrows go around the boxes", crossed == 0, f"{crossed} cross one")
 
+    # a doubly linked list is one row in order, stays still while it is reversed, and its boxes never overlap
+    page.evaluate("s => { replaceCode(s, 'x'); run(); }", """#include <stdlib.h>
+typedef struct N { int v; struct N *prev, *next; } N;
+int main(void) {
+    N *head = 0, *tail = 0;
+    for (int i = 0; i < 3; i++) { N *n = calloc(1, sizeof *n); n->v = i; n->prev = tail; if (tail) tail->next = n; else head = n; tail = n; }
+    for (N *n = head; n; n = n->prev) { N *t = n->next; n->next = n->prev; n->prev = t; }
+    return 0;
+}
+"""); idle(page)
+    spots = page.evaluate("""() => {
+        const all = [];
+        for (let i = 0; i < T.steps.length; i++) { go(i); all.push(objs.map((o) => [o.id, o.el.offsetLeft, o.el.offsetTop, o.el.offsetWidth])); }
+        const full = all.filter((s) => s.length === 3).map((s) => s.sort((a, b) => a[1] - b[1]));
+        return { row: full.every((s) => s.every((o) => o[2] === s[0][2])), order: new Set(full.map((s) => s.map((o) => o[0]).join())).size,
+            apart: full.every((s) => s.every((o, i) => !i || o[1] > s[i - 1][1] + s[i - 1][3])), n: full.length };
+    }""")
+    check("a list is a row that stays still while it is reversed", spots["row"] and spots["order"] == 1 and spots["apart"] and spots["n"] > 10, str(spots))
+    page.evaluate("go(1e9)"); page.wait_for_timeout(500); page.hover("#hp > .obj .dot >> nth=0"); page.wait_for_timeout(100)
+    check("pointing at a pointer picks out its arrow", page.evaluate("wires.filter((w) => w.line.classList.contains('hot')).length") == 1)
+
     size = lambda: page.evaluate("document.querySelector('.io').offsetHeight")
     before, box = size(), page.locator("#tall").bounding_box()
     page.mouse.move(box["x"] + 200, box["y"] + 10); page.mouse.down(); page.mouse.move(box["x"] + 200, box["y"] - 90); page.mouse.up(); dragged = size()
