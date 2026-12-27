@@ -66,6 +66,7 @@ function linksPython(heap) {
       for (const c of n.c || [])
         for (const q of T.chunks[c]) {
           if (raw.length >= 256) break;
+          if (n.k === "grid") continue;
           const to = n.k === "seq" ? q : q[1];
           if (typeof to === "number")
             raw.push([n.k === "seq" ? "" : typeof q[0] === "number" ? "" : q[0][1].replace(/^['"]|['"]$/g, ""), to]);
@@ -732,4 +733,36 @@ function trace(e) {
   for (const w of wires) for (const p of [w.line, w.tip]) p.classList.toggle("hot", hot.includes(w));
   const lit = new Set(hot.flatMap((w) => [w.to, w.from]).filter((x) => x !== obj && x.parentElement.id === "hp"));
   for (const x of $$("#hp>*")) x.classList.toggle("lit", lit.has(x));
+}
+/* After a step: brings what it changed, and the function that is running, into view. Nothing moves when both can be seen already. */
+function follow() {
+  const view = $("#view"),
+    stage = $("#stage"),
+    own = getComputedStyle(view).overflowY !== "visible", // on phones the whole page scrolls instead
+    top = stage.getBoundingClientRect().top,
+    room = own ? view.clientHeight : $("#bar").getBoundingClientRect().top,
+    from = own ? view.scrollTop : -top;
+  if (!own && top > room * 0.6) return; // the reader is looking at the code
+  /* where an element will be once the boxes have stopped sliding */
+  const spot = (e) => {
+      let y = 0;
+      for (let x = e; x && x !== stage; x = x.offsetParent) y += x.offsetTop - (x === e ? 0 : x.scrollTop);
+      return [y, y + e.offsetHeight];
+    },
+    both = (a, b) => [Math.min(a[0], b[0]), Math.max(a[1], b[1])],
+    fits = (r) => r[1] - r[0] <= room - 20,
+    seen = (r) => r[0] >= from && r[1] <= from + room,
+    f = $("#fr .frame.top"),
+    all = [...$$("#stage .chg")].slice(0, 200).map((e) => [e, spot(e)]),
+    c = (all.find(([, r]) => seen(r)) || all.find(([e]) => f?.contains(e)) || all[0])?.[1],
+    head = f && spot(f.querySelector("h3")),
+    whole = f && spot(f);
+  let r = c || head;
+  if (!r) return;
+  if (head && fits(both(r, head))) r = both(r, head);
+  if (whole && fits(both(r, whole))) r = both(r, whole);
+  const to = r[0] - 10 < from ? r[0] - 10 : r[1] + 10 > from + room ? r[1] + 10 - room : from;
+  if (Math.abs(to - from) < 2) return;
+  const behavior = flow.calm.matches || (playing && +$("#speed").value > 2) ? "auto" : "smooth";
+  own ? view.scrollTo({ top: to, behavior }) : scrollBy({ top: to - from, behavior });
 }

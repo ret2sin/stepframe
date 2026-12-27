@@ -3,24 +3,30 @@
 const VERSION = "314.0.8-1",
   BASE = new URL("./", import.meta.url).href,
   SIZES = { "pyodide/pyodide.asm.wasm": 9597892, "pylib/core.json": 4705477 };
+/* numpy is a third download, only for programs that import it */
+const NUMPY = {
+  path: "pylib/numpy.zip",
+  size: 2717815,
+  name: /^[ \t]*(?:import|from)[ \t]+(?:[\w. \t]+,[ \t]*)*numpy\b/m,
+};
 let run = null,
+  addNumpy = null, // hands numpy to Python; empty once that is done
+  store = null, // the copies kept in this browser
+  what = "", // the package on its way, if it is not Python itself
   got = {},
   total = Object.values(SIZES).reduce((a, b) => a + b);
 
 const progress = () =>
-  postMessage({ tick: Math.min(99, Math.round((Object.values(got).reduce((a, b) => a + b, 0) / total) * 100)) });
+  postMessage({ what, tick: Math.min(99, Math.round((Object.values(got).reduce((a, b) => a + b, 0) / total) * 100)) });
 
-/* Downloads one of the two large files, keeping a copy in this browser so later visits start faster.
-   Change VERSION when either file changes. */
+/* Downloads one of the large files, keeping a copy in this browser so later visits start faster.
+   Change VERSION when one of them changes. */
+const download = fetch.bind(self); // lock() takes the public one away
 async function load(path) {
-  let store = null;
-  try {
-    store = await caches.open("stepframe-python-" + VERSION);
-  } catch {}
   const url = BASE + path;
   let r = store && (await store.match(url).catch(() => null));
   if (!r) {
-    const net = await fetch(url);
+    const net = await download(url);
     if (!net.ok) throw new Error(`${path} did not download (${net.status}).`);
     const parts = [],
       rd = net.body.getReader();
@@ -38,7 +44,7 @@ async function load(path) {
     r = new Response(body, { headers: { "content-type": type } });
     if (store) store.put(url, r.clone()).catch(() => {});
   }
-  got[path] = SIZES[path] || 0;
+  if (SIZES[path]) got[path] = SIZES[path];
   progress();
   return r;
 }
@@ -121,6 +127,9 @@ function lock() {
 }
 
 async function boot() {
+  try {
+    store = await caches.open("stepframe-python-" + VERSION);
+  } catch {}
   const wasm = load("pyodide/pyodide.asm.wasm"),
     core = load("pylib/core.json"),
     text = async (p) => {
@@ -172,6 +181,7 @@ async function boot() {
     return "/lib/extra.zip";
   });
   run = mod.run;
+  addNumpy = (bytes) => mod.add_numpy(bytes);
   lock();
   return py.version;
 }
@@ -180,7 +190,23 @@ onmessage = async (e) => {
   const d = e.data;
   try {
     if (d.boot) return postMessage({ ready: await boot() });
-    run(d.code, d.stdin, d.steps, d.secs, (json) => postMessage({ json }), d.open, d.now / 1000);
+    if (addNumpy && NUMPY.name.test(d.code)) {
+      what = "numpy";
+      got = {};
+      total = NUMPY.size;
+      progress();
+      let file;
+      try {
+        file = await (await load(NUMPY.path)).arrayBuffer();
+      } catch {
+        postMessage({ compile: "numpy did not download. Check your connection, then press Run again." });
+        return postMessage({ idle: true });
+      }
+      addNumpy(new Uint8Array(file));
+      addNumpy = null;
+      postMessage({ running: true });
+    }
+    run(d.code, d.stdin, d.steps, d.secs, (json) => postMessage({ json }), d.open, d.now / 1000, d.args || []);
     postMessage({ idle: true });
   } catch (x) {
     postMessage({

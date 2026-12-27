@@ -149,6 +149,29 @@ int main(void) {
     page.click("#msg .wrong button"); page.wait_for_function("() => T && T.lang !== 'c' && !job", timeout=120000)
     check("code in the wrong tab can be run in the right one", page.evaluate("lang") == "python" and page.evaluate("(go(1e9), document.querySelector('#out').textContent)") == "0\n1\n2\n")
 
+    def program(lang, source, args=""):
+        page.evaluate("([l, s, a]) => { setLang(l); replaceCode(s, 'x'); document.querySelector('#args').value = a; run(); }", [lang, source, args]); idle(page)
+    out = lambda: page.evaluate("(go(1e9), document.querySelector('#out').textContent)")
+
+    program("c", "int fib(int n) {\n    if (n < 2) return n;\n    int a = fib(n - 1), b = fib(n - 2);\n    return a + b;\n}\nint main(void) {\n    int x = fib(9);\n    return x;\n}\n")
+    line = lambda: page.evaluate("[T.steps[at].l, depth(T.steps[at])]")
+    page.keyboard.press("F10"); page.keyboard.press("F10"); over = line(); page.evaluate("go(40)"); deep = line(); page.click("[data-go=out]"); back = line()
+    check("step over runs a whole call, and step out leaves it", over == [8, 1] and back[1] == deep[1] - 1, f"{over}, {deep}, {back}")
+    calm = open_page(reduced_motion="reduce"); calm.evaluate("s => { replaceCode(s, 'x'); run(); }", page.input_value("#code")); idle(calm)
+    hidden = calm.evaluate("""() => { const v = document.querySelector("#view").getBoundingClientRect(); let n = 0;
+      for (let i = 0; i < T.steps.length; i += 3) { go(i); const h = document.querySelector("#fr .frame.top h3").getBoundingClientRect(); if (h.top < v.top - 2 || h.bottom > v.bottom + 2) n++; } return n; }""")
+    check("the function that is running stays in view", hidden == 0, f"out of view at {hidden} steps")
+
+    program("c", '#include <stdio.h>\nint main(int argc, char **argv) {\n    printf("%d %s\\n", argc, argv[2]);\n    printf("\\rgone\\rover\\n\\033[31mred\\033[0m\\n");\n    return 0;\n}\n', "one 'two words'")
+    check("arguments reach the program, and Output understands terminal codes", out() == "3 two words\nover\nred\n" and page.inner_text("#out .t31") == "red", repr(out()))
+    page.focus("#view"); page.keyboard.press("Enter"); page.keyboard.press("ArrowDown"); page.keyboard.press("Enter")
+    check("the keyboard opens the history of a value", "argv" in page.inner_text("#peek pre"), page.inner_text("#peek pre")); page.keyboard.press("Escape"); page.keyboard.press("Escape")
+    program("c", '#include <stdio.h>\nint main(void) {\n    int n;\n    scanf("%d", n);\n    return 0;\n}\n')
+    check("a forgotten & is explained", "write &n" in page.inner_text("#msg"), page.inner_text("#msg"))
+    program("python", "import numpy as np\na = np.arange(6)\nm = a.reshape(2, 3)\nm[1, 2] = 50\nprint(a.sum())\n")
+    check("numpy arrays are drawn as tables", out() == "60\n" and page.evaluate("[...document.querySelectorAll('#hp h3')].map((h) => h.innerText)") == ["ndarray int32, 6 items", "ndarray int32, 2 \u00d7 3, a view"] and page.evaluate("[...document.querySelectorAll('#hp .cell')].length") == 12, page.inner_text("#stage"))
+    page.click("[data-l=c]")
+
     size = lambda: page.evaluate("document.querySelector('.io').offsetHeight")
     before, box = size(), page.locator("#tall").bounding_box()
     page.mouse.move(box["x"] + 200, box["y"] + 10); page.mouse.down(); page.mouse.move(box["x"] + 200, box["y"] - 90); page.mouse.up(); dragged = size()

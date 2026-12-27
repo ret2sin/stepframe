@@ -44,7 +44,7 @@ const store = {
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "1.6.0",
+const VERSION = "1.7.0",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -71,6 +71,7 @@ let lang = "c",
 
 /* The whole file is tokenised, but only the lines on screen are drawn, so very large files stay fast. */
 function paint() {
+  $("#argl").hidden = !wantsArgs();
   const s = code.value;
   toks = [];
   for (const m of s.matchAll(TOKEN[lang])) {
@@ -453,7 +454,8 @@ function ask(worker, msg, secs) {
         clearTimeout(timer);
         done(r);
       },
-      timer = setTimeout(() => end({ late: true }), secs * 1000);
+      late = () => end({ late: true });
+    let timer = setTimeout(late, secs * 1000);
     if (job) job.cancel = () => end({ stopped: true });
     worker.onerror = (e) => {
       e.preventDefault?.();
@@ -474,9 +476,12 @@ function ask(worker, msg, secs) {
     worker.onmessage = (e) => {
       const d = e.data;
       if (d.idle) worker.idle = true;
+      else if (d.running) tell(["p", "soft", "Running…"]);
       else if (d.tick != null) {
         worker.tick = d.tick;
-        loading();
+        clearTimeout(timer); // a slow download is not a program that hangs
+        timer = setTimeout(late, secs * 1000);
+        loading(d.what);
       } else end(d);
     };
     worker.postMessage(msg);
@@ -566,13 +571,22 @@ async function runPython(msg, again) {
     }, 1500); // still busy after its recording arrived: it caught the stop signal
   return r.late ? LATE : r.json ? JSON.parse(r.json) : r;
 }
-function loading() {
-  if (job && lang === "python" && py && !py.loaded) {
+function loading(what) {
+  if (job && lang === "python" && py && (what || !py.loaded)) {
     const p = el("progress");
     p.max = 100;
     p.value = py.tick || 0;
-    p.setAttribute("aria-label", "Loading Python");
-    tell(["p", "", "Loading Python. The first visit downloads about 15 MB; later visits are faster."], p);
+    p.setAttribute("aria-label", `Loading ${what || "Python"}`);
+    tell(
+      [
+        "p",
+        "",
+        what
+          ? `Loading ${what}, about 3 MB. This happens once.`
+          : "Loading Python. The first visit downloads about 15 MB; later visits are faster.",
+      ],
+      p,
+    );
   }
 }
 
@@ -619,6 +633,7 @@ async function run(quietly, { given, again, to = 0 } = {}) {
     now: began,
     steps: cap,
     secs: LIMIT,
+    args: $("#argl").hidden ? [] : words($("#args").value),
   };
   let r;
   try {
@@ -650,6 +665,7 @@ async function run(quietly, { given, again, to = 0 } = {}) {
   }
   T = r;
   T.cap = msg.steps;
+  T.calls = T.steps.some((s) => s.f.length > 1);
   T.outb = typeof T.out === "string" ? Uint8Array.from(atob(T.out), (c) => c.charCodeAt(0)) : T.out;
   /* the step whose next line asks for input: an extra step after it may only show the question */
   T.ask = T.end.k === "input" ? T.steps.length - (T.steps.at(-1).e === "input" ? 2 : 1) : -1;
@@ -743,10 +759,12 @@ function controls() {
   if (n) sl.setAttribute("aria-valuetext", `Step ${at + 1} of ${n}, line ${T.steps[at].l}`);
   for (const b of $$("[data-go]")) {
     const k = b.dataset.go,
-      bp = /bp/.test(k);
-    b.hidden = bp && !stops[lang].size;
+      bp = /bp/.test(k),
+      call = /over|out/.test(k);
+    b.hidden = (bp && !stops[lang].size) || (call && !T?.calls);
     b.disabled =
       !n ||
+      (k === "out" && depth(T.steps[at]) < 2) ||
       (bp
         ? findStop(k === "nbp" ? 1 : -1) < 0
         : /first|prev/.test(k)
@@ -794,39 +812,131 @@ function play() {
   };
   playing = setTimeout(beat, Math.min(400, 1000 / $("#speed").value));
 }
+/* how many calls are open at a step */
+const depth = (s) => s.f.reduce((n, f) => n + ((T.lang === "c" ? f : T.frames[f]).gap || 1), 0);
+/* The step where the line that runs next is done, calls included, or with out: where this function has returned. A breakpoint on the way wins. */
+function beyond(out) {
+  const d = depth(T.steps[at]) - (out ? 1 : 0);
+  let i = at + 1;
+  while (i < T.steps.length - 1 && depth(T.steps[i]) > d && !isStop(i)) i++;
+  return i;
+}
 function move(k) {
   if (!T) return;
   if (k === "next" && waiting()) return askNow();
   if (/bp/.test(k)) {
     const i = findStop(k === "nbp" ? 1 : -1);
     if (i >= 0) go(i);
-  } else go(k === "first" ? 0 : k === "last" ? Infinity : at + (k === "next" ? 1 : -1));
+  } else if (k === "over" || k === "out") go(beyond(k === "out"));
+  else go(k === "first" ? 0 : k === "last" ? Infinity : at + (k === "next" ? 1 : -1));
 }
 
 const CUT = 50000; // bytes of output drawn
+/* Output with control characters in it, shown the way a terminal would: \r goes back to the start of the line, \b goes back one place,
+   and escape codes set colours, move, or clear. chunks: [text, class]. Returns pieces to put on the page. */
+function terminal(chunks) {
+  let rows = [[]],
+    y = 0,
+    x = 0,
+    look = "";
+  const colour = (codes) => {
+      for (const c of codes.length ? codes : [0])
+        if (!c) look = "";
+        else if (c === 1) look += " bold";
+        else if (c === 4) look += " under";
+        else if (c === 22) look = look.replace(" bold", "");
+        else if (c === 24) look = look.replace(" under", "");
+        else if (c === 39 || (c >= 30 && c < 38) || (c >= 90 && c < 98))
+          look =
+            look.replace(/ t\d+/, "") +
+            (c === 39 || c === 30 ? "" : ` t${c === 90 ? 90 : c % 10 ? 30 + (c % 10) : 30}`);
+    },
+    to = (row, col) => {
+      y = clamp(row, 0, 4999);
+      x = clamp(col, 0, 999);
+      while (rows.length <= y) rows.push([]);
+    };
+  for (const [text, cls] of chunks)
+    for (const m of text.matchAll(/\x1b\[([\d;?]*)([A-Za-z])|\x1b(c)|\x1b.?|[^]/gu)) {
+      const c = m[0],
+        n = (m[1] || "").split(";").filter(Boolean).map(Number);
+      if (c === "\n") to(y + 1, 0);
+      else if (c === "\r") x = 0;
+      else if (c === "\b") x = Math.max(0, x - 1);
+      else if (c === "\t") {
+        const end = (Math.floor(x / 8) + 1) * 8;
+        for (; x < end; x++) rows[y][x] ??= [" ", cls];
+      } else if (m[2] === "m") colour(n);
+      else if (m[3] || (m[2] === "J" && n[0] >= 2)) {
+        rows = [[]];
+        x = y = 0;
+      } else if (m[2] === "J") {
+        rows.length = y + 1;
+        rows[y].length = Math.min(rows[y].length, x);
+      } else if (m[2] === "K")
+        n[0] === 2
+          ? (rows[y] = [])
+          : n[0] === 1
+            ? rows[y].fill(undefined, 0, x + 1)
+            : (rows[y].length = Math.min(rows[y].length, x));
+      else if (/[Hf]/.test(m[2] || "")) to((n[0] || 1) - 1, (n[1] || 1) - 1);
+      else if (/[ABCDG]/.test(m[2] || "")) {
+        const k = n[0] || 1;
+        m[2] === "A"
+          ? to(y - k, x)
+          : m[2] === "B"
+            ? to(y + k, x)
+            : to(y, m[2] === "C" ? x + k : m[2] === "D" ? x - k : k - 1);
+      } else if (c[0] !== "\x1b" && c >= " " && c !== "\x7f") {
+        rows[y][x] = [c, (cls + look).trim()];
+        x = Math.min(x + 1, 99999);
+      }
+    }
+  const parts = [];
+  let run = "",
+    was = "";
+  const put = (c, cls) => {
+    if (cls !== was) {
+      if (run) parts.push(was ? el("span", was, run) : run);
+      run = "";
+      was = cls;
+    }
+    run += c;
+  };
+  rows.forEach((row, i) => {
+    if (i) put("\n", "");
+    for (let k = 0; k < row.length; k++) row[k] ? put(...row[k]) : put(" ", "");
+  });
+  put("", "end");
+  return parts;
+}
 /* What the program printed up to this step, with what was typed put in where a terminal would show it. */
 function output(s, p) {
   const o = $("#out"),
     dec = new TextDecoder(),
     from = Math.max(0, s.o - CUT),
     fresh = p ? p.o : 0, // printed by the last step
-    parts = from ? ["… earlier output is not shown\n"] : [];
+    parts = from ? [["… earlier output is not shown\n", ""]] : []; // [text, class]
   let done = from;
   const print = (to) => {
     const a = Math.min(Math.max(done, fresh), to);
-    if (a > done) parts.push(dec.decode(T.outb.subarray(done, a)));
-    if (to > a) parts.push(el("span", "chg", dec.decode(T.outb.subarray(a, to))));
+    if (a > done) parts.push([dec.decode(T.outb.subarray(done, a)), ""]);
+    if (to > a) parts.push([dec.decode(T.outb.subarray(a, to)), "chg"]);
     done = Math.max(done, to);
   };
   for (const [step, printed, line] of T.echo) {
     if ((step > at && !waiting()) || printed > s.o) break;
     if (printed < from) continue;
     print(printed);
-    parts.push(el("span", "typed", (typed[line] ?? "") + "\n"));
+    parts.push([(typed[line] ?? "") + "\n", "typed"]);
   }
   print(s.o);
-  if (s.o > T.outb.length) parts.push("\n… output after 1 MB is not shown");
-  o.replaceChildren(...parts);
+  if (s.o > T.outb.length) parts.push(["\n… output after 1 MB is not shown", ""]);
+  o.replaceChildren(
+    ...(parts.some(([t]) => /[\x00-\x08\x0b-\x1f\x7f]/.test(t))
+      ? terminal(parts)
+      : parts.map(([t, cls]) => (cls ? el("span", cls, t) : t))),
+  );
   o.scrollTop = o.scrollHeight;
 }
 /* The prompt that appears where the program stops for input */
@@ -1058,6 +1168,8 @@ function render() {
   $("#now").textContent = `${s.l}: ${src}`;
   changes = [];
   draw();
+  follow();
+  pickAgain();
   clearTimeout(sayer);
   if (!playing) say();
 }
@@ -1962,6 +2074,7 @@ function capped(items, H, make) {
 }
 
 /* ---------- Python: values arrive as [type, text], or as the id of an object on the heap ---------- */
+const shapeOf = (n) => (n.h.length === 1 ? plural(n.n, "item") : n.h.join(" × ") || "one value");
 function drawPython(s, p, F, H, fw, hw) {
   const heapOf = (q) => {
       const m = new Map();
@@ -1983,7 +2096,7 @@ function drawPython(s, p, F, H, fw, hw) {
       if (n.c)
         for (const c of n.c)
           for (const v of T.chunks[c])
-            if (n.k === "seq") f(v);
+            if (n.k === "seq" || n.k === "grid") f(v);
             else {
               f(v[0]);
               f(v[1]);
@@ -2091,7 +2204,20 @@ function drawPython(s, p, F, H, fw, hw) {
       L = n.c ? len(n) : 0,
       name = n.t,
       chg = (a, b) => a !== undefined && J(a) !== J(b);
-    h.append(n.t, " ", el("i", "", /seq|dict/.test(n.k) ? plural(n.n, "item") : ""));
+    h.append(
+      n.t,
+      " ",
+      el(
+        "i",
+        "",
+        n.k === "grid"
+          ? `${n.d}, ${shapeOf(n)}${n.v ? ", a view" : ""}`
+          : /seq|dict/.test(n.k)
+            ? plural(n.n, "item")
+            : "",
+      ),
+    );
+    if (n.v) h.title = "It shares its memory with another array: a change to one shows in both.";
     if (mode === "addr") h.append(" ", el("span", "ad", hex(id)));
     o.append(h);
     const note = L < n.n ? `First ${num(L)} shown` : "";
@@ -2140,6 +2266,51 @@ function drawPython(s, p, F, H, fw, hw) {
       });
       o.append(b);
       rows.forEach((r, i) => targets.push({ id: "o" + r, rect: () => g.row(i * cs) }));
+    } else if (n.k === "grid") {
+      const cols = n.w,
+        same = prev?.k === "grid" && prev.w === cols && prev.d === n.d,
+        was = (i) => (same && i < prev.n ? item(prev, i) : undefined);
+      let mx = 1,
+        first = -1;
+      each(n, (v) => (mx = Math.max(mx, v[1].length)));
+      if (same)
+        for (let i = 0; i < L && first < 0; i++) {
+          if (!(i & 63) && n.c[i >> 6] === prev.c[i >> 6]) i += 63;
+          else if (chg(was(i), item(n, i))) first = i;
+        }
+      const at = (i) => {
+          const r = [];
+          for (const d of [...n.h].reverse()) {
+            r.unshift(i % d);
+            i = Math.floor(i / d);
+          }
+          return `${name}[${r.join(", ")}]`;
+        },
+        flat = n.h.length < 2,
+        [b] = grid({
+          key,
+          name,
+          ...(flat
+            ? { n: L, max: mx }
+            : {
+                rows: Math.ceil(L / cols),
+                cols,
+                widths: Array(cols).fill(Math.min(16, mx)),
+                label: (r, c) => at(r * cols + c),
+              }),
+          avail: hw,
+          note: [note, n.h.length > 2 ? "The last dimension runs across" : ""].filter(Boolean).join(". "),
+          first,
+          get: (i, r, c) => {
+            const k = flat ? i : r * cols + c;
+            if (k >= L) return null;
+            const v = value(item(n, k));
+            v.chg = same && chg(was(k), item(n, k));
+            v.place = { id, k, t: n.t };
+            return v;
+          },
+        });
+      o.append(b);
     } else if (n.k === "seq") {
       let mx = 1,
         first = -1,
@@ -2349,7 +2520,7 @@ function setLang(l, keep) {
         .filter(Boolean)
         .map(Number),
     );
-    ed.scrollTop = 0;
+    ed.scrollTop = ed.scrollLeft = 0;
     ed.scrollLeft = 0;
     paint();
     clear("Press Run to step through this code.");
@@ -2374,7 +2545,7 @@ function replaceCode(text, name) {
     }
   }
   stops[lang] = new Set();
-  ed.scrollTop = 0;
+  ed.scrollTop = ed.scrollLeft = 0;
   paint();
   clear("Press Run to step through this code.");
   keep(old, text);
@@ -2623,7 +2794,11 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     return run();
   }
-  if (e.key === "Escape") closeLook();
+  if (e.key === "F10" && T && !e.shiftKey && !$("#about").open) {
+    e.preventDefault();
+    return $("[data-go=over]").disabled || move("over");
+  }
+  if (e.key === "Escape") $("#peek").hidden ? pickOff() : closeLook();
   if (
     !T ||
     $("#about").open ||
@@ -2648,6 +2823,29 @@ addEventListener("keydown", (e) => {
     move(k);
   }
 });
+$("#view").addEventListener("keydown", pickKeys);
+
+/* The arguments of the program: a box beside Output, there only for code that looks at them */
+function words(text) {
+  const out = [];
+  for (const m of text.matchAll(/(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])+/g))
+    out.push(
+      m[0].replace(/"((?:\\.|[^"\\])*)"|'([^']*)'|\\(.)/g, (_, a, b, c) =>
+        a != null ? a.replace(/\\(["\\])/g, "$1") : (b ?? c),
+      ),
+    );
+  return out;
+}
+const wantsArgs = () =>
+  (lang === "c" ? /\bmain\s*\(\s*(const\s+)?int\b[^,)]*,/ : /\bargv\b|\bargparse\b/).test(code.value);
+$("#args").value = store.get("args", "");
+$("#args").oninput = () => store.set("args", $("#args").value);
+$("#args").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    run();
+  }
+};
 /* ---------- share links: the program, its input and the step, squeezed into the part of the address after #, which browsers never send to a server ---------- */
 const MAXLINK = 4e6; // bytes a link may unpack to
 async function squeeze(bytes, how) {
@@ -2670,6 +2868,7 @@ async function makeLink(embed) {
   if (ended) d.e = 1;
   if (T && !$("#stage").classList.contains("old")) d.s = at;
   if (cap !== STEPS) d.m = cap;
+  if (!$("#argl").hidden && $("#args").value) d.a = $("#args").value;
   const raw = new TextEncoder().encode(JSON.stringify(d));
   if (raw.length > MAXLINK) throw new Error("too large");
   const b = await squeeze(raw, new CompressionStream("deflate-raw"));
@@ -2697,6 +2896,7 @@ async function readLink(s) {
       c: d.c.replace(/\r\n?/g, "\n"),
       i: typeof d.i === "string" ? d.i.replace(/\r\n?/g, "\n") : "",
       e: d.e === 1,
+      a: typeof d.a === "string" ? d.a : "",
       s: Number.isInteger(d.s) ? d.s : 0,
       m: Number.isInteger(d.m) ? clamp(d.m, 10, MOST) : STEPS,
     };
@@ -2717,10 +2917,11 @@ async function openLink() {
   if (d.l !== lang) setLang(d.l);
   keep(code.value, d.c);
   code.value = d.c;
+  $("#args").value = d.a;
   edited();
   stops[lang] = new Set();
   store.set("stops." + lang, "");
-  ed.scrollTop = 0;
+  ed.scrollTop = ed.scrollLeft = 0;
   paint();
   clear();
   cap = d.m;

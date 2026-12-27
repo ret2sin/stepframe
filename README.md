@@ -17,20 +17,21 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 
 - **Large arrays stay readable.** They wrap into numbered rows and scroll in place, and you can jump to any index.
 - **There is no limit on the length of your code.** A program of 1 MB still runs.
-- **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. When a return address is overwritten, you see it happen. Variables and parameters are as far from the return address as gcc puts them with `-O0 -fno-stack-protector`, with rare exceptions, mostly around structs passed by value.
+- **C mistakes are explained.** Stepframe points out indexes outside an array, use after free, double free, values read before they were set, and strings that overflow their buffer. When a return address is overwritten, you see it happen. Variables sit on the stack in the order that gcc gives them with `-O0 -fno-stack-protector`, so an overflow, or a format string such as `%8$p`, reaches the same things. The whole layout was the same for 1,050 of 1,200 random functions compared with gcc 13.
 - **Every value has a history.** Click one to see each time it changed, and jump to the step that did it.
 - **Data keeps its shape.** A linked list is a row, a tree branches out from its root, and the chains of a hash table are rows beside it. Boxes stay where they are while the program changes the arrows between them, and arrows go around boxes, not over them. Point at a pointer or an object to pick out its arrows.
 - **You can see raw memory.** C values can be shown with their addresses, or byte by byte.
 - **It asks when the program asks.** At `scanf` or `input()` the program stops, and you type the answer.
-- **It plays by itself.** Press Play, choose a speed, and set breakpoints to stop at.
+- **It plays by itself.** Press Play, choose a speed, and set breakpoints to stop at. **Over** runs a call without showing its steps, and **Out** goes on until the function has returned.
+- **Arguments** for `main` or `sys.argv` have a box of their own, which is there when the code looks at them.
 - **Share links** hold the program, its input and the current step. The code is inside the link, so nothing is stored anywhere.
 - **It fits in your own page.** Share also copies a frame for a course page or a blog, with the program ready to step through.
 
 ## What it does not do
 
-- **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,435 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 181 of the others use features it does not support, and 44 fail, mostly over features only GCC has.
-- Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported in C. `system()` and `exec` print what they would have run.
-- Python is CPython 3.14 with the standard library only, so there is no numpy. Its first load is about 15 MB.
+- **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,438 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 178 of the others use features it does not support, and 44 fail, mostly over features only GCC has.
+- Threads, `fork`, sockets, inline assembly, complex numbers and wide strings are not supported in C. `system()` and `exec` print what they would have run. Signals work when the program sends them itself, and sleeping takes no time.
+- Python is CPython 3.14 with the standard library and numpy, and no other packages. Its first load is about 15 MB, and numpy is another 3 MB for programs that import it. As on any 32-bit system, numpy's integers have 32 bits unless you ask for 64.
 - A run stops after 5,000 steps, and you can let it go on to 50,000. It also stops after 20 seconds. C functions can be about 1,000 calls deep in Chrome.
 
 If a result differs from what gcc or Python gives, please [open an issue](https://github.com/ret2sin/stepframe/issues/new).
@@ -58,7 +59,7 @@ Then open http://localhost:8000.
 | `cvm.js` | The C engine: preprocessor, parser, interpreter and C library |
 | `pyworker.js`, `pytrace.txt` | Loads Python and records every step. `pytrace.txt` is Python source; some hosts refuse to serve `.py` files. |
 | `examples.js` | The example programs |
-| `pyodide/`, `pylib/` | CPython compiled to WebAssembly, and its standard library |
+| `pyodide/`, `pylib/` | CPython compiled to WebAssembly, its standard library, and numpy |
 
 Both engines run in a web worker and record the whole run first, which is why you can step backwards.
 
@@ -77,6 +78,6 @@ After changing a script, run `npm run stamp`. It updates the version stamp in `i
 
 ## License
 
-Stepframe is under the [MIT license](LICENSE). `pyodide/` is from [Pyodide](https://github.com/pyodide/pyodide) under the Mozilla Public License 2.0, and `pylib/` is the standard library of [CPython](https://github.com/python/cpython) under the PSF license. Their texts are in [LICENSES.txt](LICENSES.txt).
+Stepframe is under the [MIT license](LICENSE). `pyodide/` is from [Pyodide](https://github.com/pyodide/pyodide) under the Mozilla Public License 2.0, and `pylib/` is the standard library of [CPython](https://github.com/python/cpython) under the PSF license, with [NumPy](https://github.com/numpy/numpy) under the BSD license. Their texts are in [LICENSES.txt](LICENSES.txt).
 
 Made by [ret2sin](https://github.com/ret2sin). Inspired by [Python Tutor](https://pythontutor.com), and not connected with it.

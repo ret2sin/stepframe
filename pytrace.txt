@@ -90,6 +90,10 @@ def attrs(o, slots):
     return {**r, **d}
 
 
+NP, KINDS_NP = None, "biufcSUmM"                          # numpy, once a program has asked for it, and the kinds of values worth drawing
+def number(x): return repr(x.item()) if x.dtype.kind in "SU" else str(x)
+
+
 def inline(o):
     """[type, text] for values drawn in place, or None for objects drawn on the heap."""
     t = type(o)
@@ -109,6 +113,9 @@ def inline(o):
     if issubclass(t, type): return None if class_attrs(o) else ["class", name_of(o)]
     if issubclass(t, BaseException) and module_of(t) != "__main__": return [name_of(t), safe_repr(o)]
     if issubclass(t, (dict, *SEQ)) or module_of(t) == "__main__": return None
+    if NP:
+        if issubclass(t, NP.ndarray): return None
+        if issubclass(t, NP.generic) and o.dtype.kind in KINDS_NP: return [name_of(t), number(o)]
     r = safe_repr(o)
     return [name_of(t), r] if len(r) <= 80 and "\n" not in r else None
 
@@ -143,6 +150,7 @@ class Recorder:
         """How to record objects of type t: (kind, base type to iterate with or slot names)."""
         for base, k in SEQ.items():
             if issubclass(t, base): return ("fields" if k == "tuple" and any("_fields" in vars_of(c) for c in mro_of(t)) else k), base
+        if NP and issubclass(t, NP.ndarray): return "grid", None
         if issubclass(t, dict): return "dict", dict
         if issubclass(t, type): return "type", None
         if module_of(t) == "__main__": return "error" if issubclass(t, BaseException) else "obj", slot_names(t)
@@ -153,7 +161,8 @@ class Recorder:
         t = type(o); old = self.cache.get(id(o)); shape = self.shapes.get(t)
         if shape is None: shape = self.shapes[t] = self.shape(t)
         kind, base = shape
-        if kind == "repr": return self.nodes.add({"k": "repr", "t": name_of(t), "v": safe_repr(o)}), []
+        if kind == "grid" and o.dtype.kind in KINDS_NP: return self.grid(o, t, old)
+        if kind in ("repr", "grid"): return self.nodes.add({"k": "repr", "t": name_of(t), "v": safe_repr(o)}), []
         if kind in KINDS:
             now = o if base in (list, tuple) and t is base else list(base.__iter__(o))
             if old and old[4] is t and same(old[0], now): return old[2], old[3]
@@ -178,6 +187,22 @@ class Recorder:
         name = "class " + name_of(o) if kind == "type" else name_of(t)
         r = self.nodes.add({"k": "dict" if kind == "dict" else "obj", "t": name, "n": len(keys), "c": self.chunked(rows)}), found
         self.cache[id(o)] = keys, vals, *r, t, None
+        return r
+
+    def grid(self, o, t, old):
+        """A numpy array: its values in one row after another, encoded again only where the bytes changed."""
+        shares = isinstance(o.base, NP.ndarray) and sys.getrefcount(o.base) > 2     # something besides o holds the array it looks into
+        a = NP.asarray(o); flat = a.reshape(-1)[:CAP]; data, what = flat.tobytes(), (a.shape, a.dtype.str)
+        was = old if old and old[4] is t and old[0] == what else None
+        if was and was[1] == data: return was[2], was[3]
+        size, cs = CHUNK * a.dtype.itemsize, []
+        for k, i in enumerate(range(0, len(flat), CHUNK)):
+            if was and was[1][k * size:(k + 1) * size] == data[k * size:(k + 1) * size]: cs.append(was[5][k])
+            else: cs.append(self.chunks.add([[a.dtype.name, number(x)] for x in flat[i:i + CHUNK]]))
+        n = {"k": "grid", "t": name_of(t), "d": a.dtype.name, "h": a.shape, "n": a.size, "w": a.shape[-1] if a.ndim else 1, "c": cs}
+        if shares: n["v"] = 1
+        r = self.nodes.add(n), []
+        self.cache[id(o)] = what, data, *r, t, cs
         return r
 
     def heap(self, todo):
@@ -350,14 +375,14 @@ class Loop(asyncio.base_events.BaseEventLoop):
 
 
 HINTS = [
-    (ModuleNotFoundError, lambda e: None if (e.name or "") in ("", "main") else "Stepframe has Python's standard library, except for parts that need a window, a network or other processes. Packages such as numpy cannot be imported."),
+    (ModuleNotFoundError, lambda e: None if (e.name or "") in ("", "main") else "Stepframe has Python's standard library, except for parts that need a window, a network or other processes. Of other packages, only numpy can be imported."),
     (EOFError, lambda e: "The program asked for more input after it had ended."),
     (RuntimeError, lambda e: "Threads cannot start in the browser version of Python." if "start new thread" in str(e) else None),
 ]
 runs = 0
 
 
-def run(src, stdin, max_steps, limit, send, more, now):
+def run(src, stdin, max_steps, limit, send, more, now, args=()):
     global runs
     runs += 1
     try: code = compile(src, CODE, "exec", dont_inherit=True)
@@ -372,9 +397,9 @@ def run(src, stdin, max_steps, limit, send, more, now):
     try:
         os.makedirs(home, exist_ok=True); os.chdir(home); sys.path.insert(0, home)
         sys.stdin = Keyboard(stdin, more, rec)
-        random.seed(now); begun = old_time[1]()             # the same run each time it is repeated with more input
+        random.seed(now); fresh_numpy(now); begun = old_time[1]()             # the same run each time it is repeated with more input
         sys.stdout = sys.stderr = out = io.TextIOWrapper(rec.out, encoding="utf-8", errors="replace", write_through=True)
-        sys.modules["__main__"] = main; sys.argv = [CODE]
+        sys.modules["__main__"] = main; sys.argv = [CODE, *map(str, args)]
         time.sleep = clock.sleep
         time.time, time.monotonic, time.perf_counter = (lambda f: lambda: now + f() - begun + clock.ahead)(old_time[1]), (lambda f: lambda: f() + clock.ahead)(old_time[2]), (lambda f: lambda: f() + clock.ahead)(old_time[3])
         asyncio.new_event_loop = asyncio.events.new_event_loop = Loop
@@ -424,6 +449,26 @@ class Lazy:
         encodings.__path__.append(zipped + "/encodings")
         importlib.invalidate_caches()
         return importlib._bootstrap._find_spec(name, path, target)
+
+
+def add_numpy(data):
+    """Unpacks numpy.zip and imports it, so that a program's own import is quick."""
+    global NP, NP_LOOK
+    import zipfile, importlib
+    where = f"/lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
+    zipfile.ZipFile(io.BytesIO(data.to_py())).extractall(where)
+    if where not in sys.path: sys.path.append(where)
+    importlib.invalidate_caches()
+    import numpy
+    NP, NP_LOOK = numpy, (numpy.get_printoptions(), numpy.geterr())
+
+
+def fresh_numpy(now):
+    """Before a run: numpy as it starts out, with random numbers that are the same when the run is repeated with more input."""
+    if not NP: return
+    NP.set_printoptions(**{k: v for k, v in NP_LOOK[0].items() if k != "override_repr" or v}); NP.seterr(**NP_LOOK[1])
+    NP.random.seed(int(now) % 2**32)
+    NP.random.bit_generator.randbits = random.Random(now).getrandbits
 
 
 def install(names, load): sys.meta_path.append(Lazy(json.loads(names), load))

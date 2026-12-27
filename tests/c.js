@@ -9,7 +9,7 @@ let failed = 0;
 
 function withGcc(file, input) {
   const exe = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "stepframe-")), "a.out");
-  execFileSync("gcc", ["-std=gnu17", "-w", "-O0", "-fwrapv", file, "-o", exe, "-lm"]);
+  execFileSync("gcc", ["-std=gnu17", "-w", "-O0", "-fwrapv", "-fno-stack-protector", file, "-o", exe, "-lm"]);
   const r = spawnSync("stdbuf", ["-o0", exe], { input });
   return `${r.stdout.toString("latin1")}|${r.signal || r.status}`;
 }

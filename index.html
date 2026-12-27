@@ -682,11 +682,70 @@ main {
   height: var(--out, 126px);
   min-height: 72px;
 }
+.ioh {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 2px;
+}
 .io h2 {
   color: var(--dim);
   font-size: 13px;
   font-weight: 400;
-  margin: 0 0 2px;
+  margin: 0;
+}
+#argl {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+  flex: 0 1 300px;
+  color: var(--dim);
+  font-size: 13px;
+}
+#argl[hidden] {
+  display: none;
+}
+#args {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 6px;
+  font: 13px/18px var(--mono);
+}
+/* the colours a program can ask a terminal for */
+.t31 {
+  color: var(--bad);
+}
+.t32 {
+  color: var(--ran);
+}
+.t33 {
+  color: var(--next);
+}
+.t34 {
+  color: var(--ptr);
+}
+.t35 {
+  color: var(--kw);
+}
+.t36 {
+  color: light-dark(#0b6577, #74cfe0);
+}
+.t90 {
+  color: var(--dim);
+}
+.bold {
+  font-weight: 700;
+}
+.under {
+  text-decoration: underline;
+}
+/* the value that the keyboard has picked */
+.here {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
 }
 #out {
   flex: 1;
@@ -764,12 +823,21 @@ main {
 /* step controls */
 #bar {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  gap: 5px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
-  flex-wrap: wrap;
   background: var(--pane);
+}
+.keys,
+.track,
+.bps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.keys {
+  flex-wrap: wrap;
 }
 #go-next {
   background: var(--ink);
@@ -781,7 +849,7 @@ main {
   flex: 1;
   min-width: 90px;
   accent-color: var(--ran);
-  height: 32px;
+  height: 20px;
   margin: 0;
 }
 #play {
@@ -1418,6 +1486,16 @@ kbd {
     border-width: 1px 0 0;
     padding: 8px 12px max(8px, env(safe-area-inset-bottom));
   }
+  #bar {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .keys,
+  .track,
+  .bps {
+    display: contents;
+  }
   #bar button {
     flex: 1 1 auto;
     padding: 5px 6px;
@@ -1473,6 +1551,12 @@ kbd {
     display: block;
   }
   header:not(.open) .opt {
+    display: none;
+  }
+}
+@media (max-width: 560px) {
+  /* with Over and Out in the row there is no room for First and Last, and the slider does the same */
+  #bar:has([data-go="over"]:not([hidden])) :is([data-go="first"], [data-go="last"]) {
     display: none;
   }
 }
@@ -1575,6 +1659,7 @@ kbd {
   }
   .embed .io {
     grid-area: 5/1/6/2;
+    min-width: 0;
     min-height: 0;
     margin: 0;
   }
@@ -1637,19 +1722,20 @@ kbd {
     <div class="key"><span><b style="background:var(--ran)"></b>Just ran</span><span><b style="background:var(--next)"></b>Runs next</span><span><b style="background:var(--chg)"></b>Changed</span><span><b style="background:var(--ptr);border-radius:50%"></b>Points to</span>
       <div class="pick"><button id="pick" title="Arrow style" aria-expanded="false" aria-controls="styles">Arrow style</button><div id="styles" role="group" aria-label="Arrow style" hidden></div></div></div>
     <button id="tall" title="Drag to resize. Double-click to reset." aria-label="Resize the output. Use the up and down arrow keys."></button>
-    <div class="io"><h2 id="outh">Output</h2><pre id="out" tabindex="0" role="region" aria-labelledby="outh"></pre></div>
+    <div class="io"><div class="ioh"><h2 id="outh">Output</h2><label id="argl" hidden title="The words after the name of the program on a command line">Arguments <input type="text" id="args" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="none"></label></div><pre id="out" tabindex="0" role="region" aria-labelledby="outh"></pre></div>
   </section>
   <button id="split" title="Drag to resize. Double-click to reset." aria-label="Resize the code panel. Use the left and right arrow keys."></button>
   <section id="right" aria-label="Memory">
-    <div id="bar">
-      <button data-go="first">First</button><button data-go="prev" title="Left arrow">Back</button><button data-go="next" id="go-next" title="Right arrow">Next</button><button data-go="last">Last</button>
+    <div id="bar"><div class="keys">
+      <button data-go="first">First</button><button data-go="prev" title="Left arrow">Back</button><button data-go="next" id="go-next" title="Right arrow">Next</button><button data-go="over" aria-label="Step over" title="Step over (F10): run this line without going into the functions it calls" hidden>Over</button><button data-go="out" aria-label="Step out" title="Step out: go on until this function has returned" hidden>Out</button><button data-go="last">Last</button>
       <button id="play" title="Space">Play</button><select id="speed" title="Steps per second" aria-label="Speed, in steps per second"><option value="1">1/s</option><option value="2">2/s</option><option value="5">5/s</option><option value="15">15/s</option><option value="30">30/s</option></select>
-      <button data-go="pbp" title="Shift+Left arrow" hidden>Previous breakpoint</button><button data-go="nbp" title="Shift+Right arrow" hidden>Next breakpoint</button>
-      <input type="range" id="sl" min="0" max="0" value="0" aria-label="Step"><span id="now"></span><span id="pos"></span>
+      <span class="bps"><button data-go="pbp" title="Shift+Left arrow" hidden>Previous breakpoint</button><button data-go="nbp" title="Shift+Right arrow" hidden>Next breakpoint</button></span></div>
+      <div class="track"><input type="range" id="sl" min="0" max="0" value="0" aria-label="Step"><span id="now"></span><span id="pos"></span></div>
     </div>
     <div id="msg" role="status"></div>
     <div id="memh"><h2>Memory</h2><label for="mode">Show</label><select id="mode"></select></div>
-    <div id="view" tabindex="0" role="region" aria-label="Memory at this step"><div id="stage"></div></div>
+    <span id="viewhelp" class="sr">Press Enter, then the up and down arrow keys, to pick a value. Enter shows each time it changed.</span>
+    <div id="view" tabindex="0" role="region" aria-label="Memory at this step" aria-describedby="viewhelp"><div id="stage"></div></div>
     <div id="peek" hidden></div>
   </section>
 </main>
@@ -1662,17 +1748,18 @@ kbd {
     <li>Large arrays wrap into numbered rows and scroll in place. <b>Go to index</b> jumps to one element.</li>
     <li>Click a line number to set a breakpoint, then jump between the times that line runs.</li>
     <li>Point at a pointer or an object, or tap it, to pick out its arrows.</li>
-    <li>Click any value or name to see each time it changed, and to go to that step.</li>
+    <li>Click any value or name to see each time it changed, and to go to that step. With the keyboard: Tab to the memory view, then Enter, ↑ ↓ and Enter.</li>
+    <li><b>Over</b> runs a call without showing its steps, and <b>Out</b> goes on until the function has returned.</li>
     <li>When the program asks for input, it stops and waits for you to type.</li>
     <li>A question mark is memory that nothing was stored in yet.</li>
   </ul>
   <h3>Keys</h3>
-  <dl><dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Run, or stop</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back and Next, outside the editor</dd><dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous and next breakpoint</dd><dt><kbd>Space</kbd></dt><dd>Play or pause, when no button is selected</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First and last step</dd><dt><kbd>F9</kbd></dt><dd>Breakpoint on the current line</dd><dt><kbd>Ctrl</kbd> <kbd>/</kbd></dt><dd>Turn lines into comments, or back</dd><dt><kbd>Esc</kbd></dt><dd>Leave the editor</dd></dl>
+  <dl><dt><kbd>Ctrl</kbd> <kbd>Enter</kbd></dt><dd>Run, or stop</dd><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back and Next, outside the editor</dd><dt><kbd>F10</kbd></dt><dd>Step over: run a line without going into the functions it calls</dd><dt><kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous and next breakpoint</dd><dt><kbd>Space</kbd></dt><dd>Play or pause, when no button is selected</dd><dt><kbd>Home</kbd> <kbd>End</kbd></dt><dd>First and last step</dd><dt><kbd>F9</kbd></dt><dd>Breakpoint on the current line</dd><dt><kbd>Ctrl</kbd> <kbd>/</kbd></dt><dd>Turn lines into comments, or back</dd><dt><kbd>Esc</kbd></dt><dd>Leave the editor</dd></dl>
   <h3>C</h3>
   <p>C runs in an interpreter made for this page, not in gcc. It follows C17 with the common GNU extensions, and uses the type sizes, struct layout and stack layout of 64-bit Linux. It also reports mistakes that real C lets pass: indexes outside an array, memory used after free, values read before they were set, and text that overflows its buffer. If a return address is overwritten, it shows in red below the variables.</p>
-  <p>Threads, signals, sockets, inline assembly, complex numbers and wide strings are not supported. Files that a program opens exist only in memory. <code>system()</code> and <code>exec</code> start nothing: they print what would have run.</p>
+  <p>Threads, <code>fork</code>, sockets, inline assembly, complex numbers and wide strings are not supported. Signals work when the program sends them itself, and sleeping takes no time. Files that a program opens exist only in memory. <code>system()</code> and <code>exec</code> start nothing: they print what would have run.</p>
   <h3>Python</h3>
-  <p>Python is CPython 3.14, compiled for browsers by Pyodide. It has the standard library, but not packages such as numpy. <code>sleep()</code> returns at once. Threads, other processes and the network do not work here.</p>
+  <p>Python is CPython 3.14, compiled for browsers by Pyodide. It has the standard library and numpy, but no other packages. Whole numbers in numpy have 32 bits here unless you ask for 64. <code>sleep()</code> returns at once. Threads, other processes and the network do not work here.</p>
   <h3>Limits</h3>
   <p>A run stops after 5,000 steps, and you can let it go on to 50,000. It also stops after 20 seconds. Code can be as long as you like. Functions can be about 1,000 calls deep. For C arrays the first 16 MB are kept, and for Python lists the first 65,536 items.</p>
   <h3>Privacy</h3>
@@ -1680,12 +1767,12 @@ kbd {
   <h3>Found a mistake?</h3>
   <p>If a result differs from what gcc or Python would give, please say so. <span id="bug"></span> on GitHub.</p>
   <h3>Credits</h3>
-  <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0) and <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
+  <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0), <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence) and <a href="https://github.com/numpy/numpy" target="_blank" rel="noopener">NumPy</a> (BSD licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
 </dialog>
-<script src="examples.js?v=23ba5e190d"></script>
-<script src="layout.js?v=23ba5e190d"></script>
-<script src="history.js?v=23ba5e190d"></script>
-<script src="app.js?v=23ba5e190d"></script>
-<script src="keys.js?v=23ba5e190d"></script>
+<script src="examples.js?v=36539daee9"></script>
+<script src="layout.js?v=36539daee9"></script>
+<script src="history.js?v=36539daee9"></script>
+<script src="app.js?v=36539daee9"></script>
+<script src="keys.js?v=36539daee9"></script>
 </body>
 </html>

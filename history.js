@@ -106,7 +106,7 @@ function rawAt(p, s) {
   }
   const n = nodeAt(p.id, s);
   if (!n?.c || n.t !== p.t) return;
-  if (n.k === "seq") return T.chunks[n.c[p.k >> 6]]?.[p.k & 63];
+  if (n.k === "seq" || n.k === "grid") return T.chunks[n.c[p.k >> 6]]?.[p.k & 63];
   for (const c of n.c) for (const q of T.chunks[c]) if (JSON.stringify(q[0]) === p.k) return q[1];
 }
 function shortPy(v, s, deep) {
@@ -114,12 +114,13 @@ function shortPy(v, s, deep) {
   const n = nodeAt(v, s);
   if (!n) return "…";
   if (n.k === "repr") return n.v;
+  if (n.k === "grid" && (deep || n.h.length !== 1)) return `${n.t}(${shapeOf(n)})`;
   if (deep) return n.k === "seq" && !n.n ? "[]" : n.t;
   const items = [];
   for (const c of n.c || [])
     for (const q of T.chunks[c]) {
       if (items.length > 4) break;
-      if (n.k === "seq") items.push(shortPy(q, s, 1));
+      if (n.k === "seq" || n.k === "grid") items.push(shortPy(q, s, 1));
       else {
         const k = shortPy(q[0], s, 1);
         items.push(
@@ -257,4 +258,41 @@ function showLook() {
 function long(p, r, v) {
   const q = brief(p.t, r, p.off, p.f);
   return (q.full ?? q.s) + (v.s.startsWith("to ") ? ", " + v.s : "");
+}
+
+/* ---------- picking a value with the keyboard, while the memory view has the focus ---------- */
+let picked = null; // the place of the value that is picked
+const placed = () => [...$$("#stage .v,#stage .cell")].filter((x) => x.place),
+  placeKey = (p) => JSON.stringify({ ...p, f: undefined });
+function pick(x) {
+  for (const o of $$(".here")) o.classList.remove("here");
+  picked = x.place;
+  x.classList.add("here");
+  x.scrollIntoView({ block: "nearest", inline: "nearest" });
+  $("#say").textContent = x.title.split("\n")[0];
+}
+function pickOff() {
+  picked = null;
+  for (const o of $$(".here")) o.classList.remove("here");
+}
+/* after a step the drawing is new, so the same value is looked up again */
+function pickAgain() {
+  if (!picked) return;
+  const k = placeKey(picked);
+  placed()
+    .find((x) => placeKey(x.place) === k)
+    ?.classList.add("here");
+}
+function pickKeys(e) {
+  if (e.target !== e.currentTarget || !T || e.ctrlKey || e.metaKey || e.altKey) return;
+  const all = placed(),
+    i = all.findIndex((x) => x.classList.contains("here")),
+    step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (e.key === "Enter" && all.length) {
+    e.preventDefault();
+    i < 0 ? pick(all[0]) : openLook(all[i]);
+  } else if (step && picked) {
+    e.preventDefault();
+    if (all.length) pick(all[clamp(i + step, 0, all.length - 1)]);
+  }
 }
