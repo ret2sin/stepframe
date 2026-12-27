@@ -59,6 +59,25 @@ with sync_playwright() as p:
         first = page.inner_text("#pos"); page.click(".further button"); idle(page)
         check(f"{lang}: a long run goes on when asked", first == "Step 5,000 of 5,000+" and page.evaluate("at") == 4999 and page.evaluate("T.end.k") == "exit", f"{first}, then {page.inner_text('#pos')}")
 
+    # no pointer arrow of the tree example runs over a box other than the two that it joins
+    page.click("[data-l=c]"); page.select_option("#examples", "5"); idle(page)
+    crossed = page.evaluate("""() => {
+        let bad = 0;
+        for (let i = 0; i < T.steps.length; i += 6) {
+            go(i);
+            const o = document.querySelector("#stage").getBoundingClientRect(),
+                boxes = [...document.querySelectorAll("#hp>*,#fr>*")].map((e) => e.getBoundingClientRect()),
+                over = (r, q, m) => q.x + o.left > r.left - m && q.x + o.left < r.right + m && q.y + o.top > r.top - m && q.y + o.top < r.bottom + m;
+            for (const p of document.querySelectorAll("#arrows path:not(.tip)")) {
+                const len = p.getTotalLength(), at = (k) => p.getPointAtLength((len * k) / 40),
+                    others = boxes.filter((r) => !over(r, at(0), 1) && !over(r, at(40), 9));
+                for (let k = 0; k <= 40; k++) if (others.some((r) => over(r, at(k), -1))) { bad++; break; }
+            }
+        }
+        return bad;
+    }""")
+    check("pointer arrows go around the boxes", crossed == 0, f"{crossed} cross one")
+
     size = lambda: page.evaluate("document.querySelector('.io').offsetHeight")
     before, box = size(), page.locator("#tall").bounding_box()
     page.mouse.move(box["x"] + 200, box["y"] + 10); page.mouse.down(); page.mouse.move(box["x"] + 200, box["y"] - 90); page.mouse.up(); dragged = size()

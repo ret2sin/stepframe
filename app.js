@@ -2158,6 +2158,126 @@ function draw() {
 /* Prefer the thing that matches the pointer's type (a Node * points at the whole Node), then the smallest. */
 const rank = (c, q) =>
   (c.row === q.ts ? 0 : 1e12) + (!c.ag === !q.ag ? 0 : 1e9) + c.row * 1e3 + Math.min(999, c.s / c.row);
+/* Finds a way from one point to another along the gaps between the boxes: the shortest one, where every corner counts as extra length.
+   Each target has its own lane in a gap, so arrows to different things stay apart and arrows to the same thing join.
+   ends: [x, extra, side] for each way into the target. Returns the corners, or null when there is no way through. */
+const CORNER = 34;
+function route(boxes, wide, x0, y1, ends, y2, lane) {
+  const dx = 8 + 5 * lane,
+    dy = 4 + 5 * lane,
+    x1 = Math.min(x0 + dx, wide),
+    order = (a) => [...new Set(a.map(Math.round))].sort((p, q) => p - q),
+    xs = order([
+      x1,
+      ...ends.map((e) => e[0]).filter((x) => x > 2 && x <= wide),
+      ...boxes.flatMap((b) => [b.l - dx, Math.min(b.r + dx, wide)]).filter((x) => x > 2),
+    ]),
+    ys = order([y1, y2, ...boxes.flatMap((b) => [b.t - dy, b.b + dy]).filter((y) => y > 1)]),
+    W = xs.length,
+    goals = new Map(ends.map((e) => [xs.indexOf(Math.round(e[0])), e])),
+    goalY = ys.indexOf(Math.round(y2)),
+    shut = (ax, ay, bx, by) => {
+      const l = Math.min(ax, bx),
+        r = Math.max(ax, bx),
+        t = Math.min(ay, by),
+        b = Math.max(ay, by);
+      return boxes.some((o) => r > o.l - 1 && l < o.r + 1 && b > o.t - 1 && t < o.b + 1);
+    },
+    cost = new Map(),
+    from = new Map(),
+    heap = [],
+    put = (c, k) => {
+      let i = heap.push([c, k]) - 1;
+      for (; i && heap[(i - 1) >> 1][0] > c; i = (i - 1) >> 1) heap[i] = heap[(i - 1) >> 1];
+      heap[i] = [c, k];
+    },
+    take = () => {
+      const top = heap[0],
+        e = heap.pop();
+      if (heap.length) {
+        let i = 0;
+        for (;;) {
+          let c = 2 * i + 1;
+          if (c >= heap.length) break;
+          if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++;
+          if (heap[c][0] >= e[0]) break;
+          heap[i] = heap[c];
+          i = c;
+        }
+        heap[i] = e;
+      }
+      return top;
+    };
+  /* a place is a crossing of two lanes and the direction it was entered in: 0 right, 1 down, 2 left, 3 up; -1 is the target itself */
+  const start = (ys.indexOf(Math.round(y1)) * W + xs.indexOf(Math.round(x1))) * 4;
+  cost.set(start, 0);
+  put(0, start);
+  for (let n = 0; heap.length && n < 20000; n++) {
+    const [c, k] = take();
+    if (c > cost.get(k)) continue;
+    if (k < 0) {
+      const path = [];
+      for (let q = from.get(k); q != null; q = from.get(q)) path.unshift([xs[(q >> 2) % W], ys[((q >> 2) / W) | 0]]);
+      return { path, end: goals.get(-1 - k) };
+    }
+    const d = k & 3,
+      i = (k >> 2) % W,
+      j = ((k >> 2) / W) | 0;
+    const step = (to, w) => {
+      if (w < (cost.get(to) ?? Infinity)) {
+        cost.set(to, w);
+        from.set(to, k);
+        put(w, to);
+      }
+    };
+    if (j === goalY && goals.has(i)) {
+      const e = goals.get(i),
+        way = e[2] === "left" ? 0 : 2;
+      if (d !== (way ^ 2)) step(-1 - i, c + e[1] + (d === way ? 0 : CORNER));
+    }
+    for (let e = 0; e < 4; e++) {
+      if (e === (d ^ 2)) continue;
+      const a = i + [1, 0, -1, 0][e],
+        b = j + [0, 1, 0, -1][e];
+      if (a < 0 || b < 0 || a >= W || b >= ys.length || shut(xs[i], ys[j], xs[a], ys[b])) continue;
+      step((b * W + a) * 4 + e, c + Math.abs(xs[a] - xs[i]) + Math.abs(ys[b] - ys[j]) + (e === d ? 0 : CORNER));
+    }
+  }
+  return null;
+}
+/* Whether a curve made below runs over a box on its way: any but the one it ends at, and its own once it has left. */
+function through(d, boxes, a, b) {
+  const [x0, y0, X, ax, ay, bx, by, x, y] = d.match(/-?[\d.]+(?:e-?\d+)?/g).map(Number),
+    near = boxes.filter((o) => o !== a && o !== b);
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24,
+      u = 1 - t,
+      px = u * u * u * X + 3 * u * u * t * ax + 3 * u * t * t * bx + t * t * t * x,
+      py = u * u * u * y0 + 3 * u * u * t * ay + 3 * u * t * t * by + t * t * t * y;
+    if (near.some((o) => px > o.l && px < o.r && py > o.t && py < o.b)) return true;
+    if (px > a.l && px < X - 2 && py > a.t && py < a.b) return true;
+  }
+  return false;
+}
+/* A line through these points with its corners rounded. */
+function rounded(p) {
+  p = p.filter((q, i) => !i || q[0] !== p[i - 1][0] || q[1] !== p[i - 1][1]);
+  p = p.filter((q, i) => {
+    const a = p[i - 1],
+      b = p[i + 1];
+    return !a || !b || !((a[0] === q[0] && q[0] === b[0]) || (a[1] === q[1] && q[1] === b[1]));
+  });
+  let d = `M${p[0]}`;
+  for (let i = 1; i < p.length - 1; i++) {
+    const near = (o) => {
+      const len = Math.hypot(o[0] - p[i][0], o[1] - p[i][1]),
+        r = Math.min(10, len / 2) / len;
+      return [p[i][0] + (o[0] - p[i][0]) * r, p[i][1] + (o[1] - p[i][1]) * r];
+    };
+    d += `L${near(p[i - 1])}Q${p[i]} ${near(p[i + 1])}`;
+  }
+  return d + "L" + p.at(-1);
+}
 function arrows() {
   const svg = $("#arrows");
   if (!svg) return;
@@ -2165,7 +2285,18 @@ function arrows() {
   const o = $("#stage").getBoundingClientRect(),
     box = (e) => e.getBoundingClientRect(),
     list = [...sources],
-    byId = new Map(targets.filter((t) => t.id).map((t) => [t.id, t]));
+    byId = new Map(targets.filter((t) => t.id).map((t) => [t.id, t])),
+    parts = [...$$("#fr>*,#hp>*")],
+    around = parts.length <= 60, // past this it would take too long, and there is no room between the lines anyway
+    boxes = around
+      ? parts.map((e) => {
+          const r = box(e);
+          return { e, l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top };
+        })
+      : [],
+    wide = o.width - 3,
+    lanes = new Map(),
+    whole = (e) => boxes.find((b) => b.e.contains(e));
   for (const g of grids) {
     if (!g.ptrs.length) continue;
     const b = box(g.bd);
@@ -2203,6 +2334,34 @@ function arrows() {
     } else {
       const k = Math.min(o.width - 3, Math.max(out, R) + 22 + Math.min(26, Math.abs(y2 - y1) / 8));
       d = `M${x1} ${y1}H${out}C${k} ${y1} ${k} ${y2} ${R + 7} ${y2}`;
+    }
+    if (around) {
+      const mine = whole(q.el),
+        its = t.el ? whole(t.el) : boxes.find((c) => (L + R) / 2 > c.l && (L + R) / 2 < c.r && y2 > c.t && y2 < c.b);
+      if (mine && its && through(d, boxes, mine, its)) {
+        if (!lanes.has(its)) lanes.set(its, lanes.size % 4);
+        const r = route(
+          boxes,
+          wide,
+          Math.max(out, mine.r),
+          y1,
+          [
+            [its.l - 13, Math.max(0, L - its.l) * 3, "left"],
+            [its.r + 13, Math.max(0, its.r - R) * 3, "right"],
+          ],
+          y2,
+          lanes.get(its),
+        );
+        if (r) {
+          dir = r.end[2] === "left" ? 1 : -1;
+          x2 = dir > 0 ? L : R;
+          d = rounded([
+            [x1, y1],
+            ...r.path.map(([x, y]) => [x, y === Math.round(y1) ? y1 : y === Math.round(y2) ? y2 : y]),
+            [x2 - 7 * dir, y2],
+          ]);
+        }
+      }
     }
     const line = document.createElementNS(svg.namespaceURI, "path"),
       tip = document.createElementNS(svg.namespaceURI, "path"),
