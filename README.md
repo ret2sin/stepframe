@@ -15,19 +15,32 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 
 ## What it does
 
-- **Steps through C and Python**, forwards and backwards, with every variable, pointer and array drawn.
-- **Keeps large arrays readable**, and takes long programs.
-- **Shows why each step happened**: what the line read, what it changed, and why a condition was true or false.
-- **Explains C mistakes**, from `=` instead of `==` to use after free.
-- **Lays out C memory like gcc and glibc do**, so you can watch an overflow happen.
+| Feature | What you get |
+| :-- | :-- |
+| **Steps both ways** | Forwards and backwards through C and Python, with all memory drawn. |
+| **Large arrays** | They wrap into rows you can read and scroll. Long programs are fine too. |
+| **Shows why** | See what each line read, what it changed, and why a condition was true or false. |
+| **Explains&nbsp;C&nbsp;mistakes** | From `=` instead of `==` to use after free. |
+| **Real C memory** | Laid out like gcc and glibc do, so you can watch an overflow happen. |
 
-## What it does not do
+## Limits
 
+| Part | What to expect |
+| :-- | :-- |
+| **C** | C17 with common GNU extensions, in this project's own interpreter, not gcc. |
+| **Not in C** | Threads, `fork`, sockets, inline assembly, complex numbers and wide strings. |
+| **Python** | CPython 3.14 with the standard library and numpy, and no other packages. |
+| **Run&nbsp;length** | 5,000 steps, or 50,000 if you let it go on, and 20 seconds. |
 
-- **C runs in an interpreter written for this project, not in gcc.** It follows C17 with common GNU extensions and the memory layout of 64-bit Linux. It passes 1,439 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 187 of the others use features it does not support, and 34 fail, mostly over features only GCC has.
-- Threads, `fork`, sockets, inline assembly, complex numbers and wide strings are not supported in C. `system()` and `exec` print what they would have run. Signals work when the program sends them itself, and sleeping takes no time.
-- Python is CPython 3.14 with the standard library and numpy, and no other packages. Its first load is about 15 MB, and numpy is another 3 MB for programs that import it. As on any 32-bit system, numpy's integers have 32 bits unless you ask for 64.
-- A run stops after 5,000 steps, and you can let it go on to 50,000. It also stops after 20 seconds. C functions can be about 1,000 calls deep in Chrome.
+<details>
+<summary>More detail</summary>
+
+- The C engine passes 1,439 of the 1,660 programs in GCC's `gcc.c-torture/execute` tests that were tried. 187 of the others use features it does not support, and 34 fail, mostly over features only GCC has.
+- `system()` and `exec` print what they would have run. Signals work when the program sends them itself, and sleeping takes no time.
+- C functions can be about 1,000 calls deep in Chrome.
+- The first load of Python is about 15 MB, and numpy is another 3 MB for programs that import it. As on any 32-bit system, numpy's integers have 32 bits unless you ask for 64.
+
+</details>
 
 If a result differs from what gcc or Python gives, please [open an issue](https://github.com/ret2sin/stepframe/issues/new).
 
