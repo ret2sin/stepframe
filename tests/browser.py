@@ -194,6 +194,13 @@ int main(void) {
         page.evaluate("go(4)"); page.click("#pick"); page.click(f"#styles label:has([value={style}])"); page.wait_for_timeout(900)
         check(f"arrow style {style}", page.evaluate("document.querySelector('#edin').dataset.mark") == style and page.evaluate("document.querySelector('.band.next').style.transform === `translateY(${lineY(marks.next)}px)`"))
 
+    # an array inside a table of structs has a column for each element, and the one that changes is marked
+    page.click("[data-l=c]")
+    page.evaluate("s => { replaceCode(s, 'x'); run(); }", '#include <string.h>\nstruct song { char title[16]; };\nstruct list { char name[16]; struct song songs[3]; int n; };\nint main(void) {\n    struct list l[2] = {{"gym"}, {"sleep"}};\n    strcpy(l[1].songs[2].title, "waves");\n    return 0;\n}\n')
+    idle(page); page.evaluate("() => go(T.steps.findIndex((s, i) => i && T.steps[i - 1].l === 6))")
+    marked = page.evaluate("() => [...document.querySelectorAll('#fr .chg')].map((e) => e.textContent + e.title.split(' ')[0])")
+    check("structs inside a table of structs are shown value by value", marked == ['"waves"l[1].songs[2]'], str(marked))
+
     # the Chunks view shows glibc's heap: a freed block goes into the tcache, and the view says so
     page.click("[data-l=c]")
     page.evaluate("s => { replaceCode(s, 'x'); run(); }", "#include <stdlib.h>\nint main(void) {\n    char *a = malloc(40), *b = malloc(40);\n    free(a);\n    return b == 0;\n}\n")

@@ -47,7 +47,7 @@ const store = {
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "2.0.1",
+const VERSION = "2.0.2",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -1724,12 +1724,22 @@ function scalar(t, r, off, f) {
   }
   return out(hexBytes(u));
 }
-/* A struct's leaves for a table of structs: [name, byte offset, type, field] */
+/* A struct's leaves for a table of structs: [name, byte offset, type, field]. A short array of structs inside gets a column for each of its
+   values, so that every one of them can change in place. */
+const SPREAD = 16;
 function leaves(t, off = 0, name = "", out = [], f = null) {
   const d = T.types[t];
   if (d.f)
     for (const g of d.f) leaves(g[3], off + Math.floor(g[1] / 8), name + (name && g[0] ? "." : "") + g[0], out, g);
-  else if (d.k !== "arr" || d.s > 0) out.push([name, off, t, f]);
+  else if (d.k !== "arr" || d.s > 0) {
+    const e = d.k === "arr" && T.types[d.t],
+      in1 = e?.f && d.c <= SPREAD ? leaves(d.t) : null;
+    if (in1?.length && in1.length * d.c <= SPREAD)
+      for (let i = 0; i < d.c; i++)
+        for (const g of in1)
+          out.push([`${name}[${i}]${in1.length > 1 ? "." + g[0] : ""}`, off + i * e.s + g[1], g[2], g[3]]);
+    else out.push([name, off, t, f]);
+  }
   return out;
 }
 /* Short text for a value inside a cell */
@@ -1752,18 +1762,16 @@ function brief(t, r, off, f) {
       ? { s: "?", full: "not set yet", un: 1, info }
       : { s: quoted(u), info };
   }
-  if (d.f)
+  if (d.f) {
+    const all = leaves(t),
+      v = all.slice(0, 24).map((l) => [l[0], brief(l[2], r, off + l[1], l[3]).s]),
+      more = all.length > 24 ? ", …" : "";
     return {
-      s: "{…}",
-      full:
-        "{" +
-        leaves(t)
-          .slice(0, 24)
-          .map((l) => `${l[0]}: ${brief(l[2], r, off + l[1], l[3]).s}`)
-          .join(", ") +
-        "}",
+      s: `{${v.map((x) => x[1]).join(", ")}${more}}`,
+      full: `{${v.map((x) => x.join(": ")).join(", ")}${more}}`,
       info,
     };
+  }
   const z = T.types[d.t].s,
     a = [];
   for (let i = 0; i < Math.min(d.c, 24); i++) a.push(brief(d.t, r, off + i * z).s);
@@ -2504,7 +2512,11 @@ function drawChunks(v, old, H, hw) {
     list.append(box);
   }
   wrap.append(list);
-  const note = el("p", "cnote", "The size field, its low flag bits, prev_size, and the free lists are the real bytes of the heap. This is glibc's ptmalloc.");
+  const note = el(
+    "p",
+    "cnote",
+    "The size field, its low flag bits, prev_size, and the free lists are the real bytes of the heap. This is glibc's ptmalloc.",
+  );
   wrap.append(note);
   H.append(wrap);
 }
