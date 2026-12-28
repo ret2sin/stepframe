@@ -11,25 +11,15 @@ Paste a program, press **Run**, and step through it. The stack, the heap, pointe
 
 **Try it: https://ret2sin.github.io/stepframe/**
 
-![Stepframe stopped inside a C program that builds a linked list](docs/screenshot.png)
+![Stepframe stopped inside a C program that adds songs to playlists, with the condition 2 > 2 false beside the code](docs/screenshot.png)
 
 ## What it does
 
-- **Large arrays stay readable.** They wrap into numbered rows, scroll in place, jump to any index.
-- **No limit on code length.** A 1 MB program still runs.
-- **C mistakes are explained.** Out-of-bounds (through a pointer too), use after free, double free, uninitialized reads, buffer overflows. Plus the classic beginner slips — `=` for `==`, missing `break`, `1 < x < 3`, `x = 1 / 2`, no return value, a macro without parentheses — and where gcc would stop (missing `#include`) or C is undefined (`i = i++ + ++i`).
-- **Real stack layout.** Variables sit where gcc puts them at `-O0 -fno-stack-protector`, so an overflow or a `%8$p` format string reaches the same things, and overwritten return addresses show. Matched gcc 13 on 1,050 of 1,200 random functions.
-- **The heap is glibc's.** malloc/free/calloc/realloc/memalign/mmap/sbrk are a working copy of glibc 2.39 ptmalloc — real chunk headers, tcache with safe-linking, fastbins and sorted bins — so overruns and bad frees hit the same aborts and recycled addresses as a real program. The **Chunks** view shows every chunk and the free lists.
-- **You see why, not just what.** The name of an index, such as `i` or `mid`, sits at the element it stands for and moves with it. What a line read turns blue, what it changed turns yellow with the old value in front (`2 → 3`), and a condition shows its values beside the code: `3 > 2 true`.
-- **Every value has a history.** Click one to see each change and jump to the step that did it.
-- **Data keeps its shape.** Linked lists, trees and hash-table chains lay out as rows; boxes stay put while arrows change, and arrows go around boxes. Point at one to pick out its arrows.
-- **Raw memory.** C values with addresses, or byte by byte.
-- **It asks when the program asks.** `scanf` or `input()` stops and you type the answer.
-- **It plays by itself.** Play at a chosen speed, with breakpoints; **Over** skips a call, **Out** runs to return.
-- **Arguments** for `main` or `sys.argv` get their own box.
-- **Open and save files.** Ctrl+S saves under the program's name.
-- **Share links** hold the program, its input and the step — all in the link, nothing stored.
-- **Fits in your own page.** Share also copies an embeddable frame.
+- **Steps through C and Python**, forwards and backwards, with every variable, pointer and array drawn.
+- **Keeps large arrays readable**, and takes long programs.
+- **Shows why each step happened**: what the line read, what it changed, and why a condition was true or false.
+- **Explains C mistakes**, from `=` instead of `==` to use after free.
+- **Lays out C memory like gcc and glibc do**, so you can watch an overflow happen.
 
 ## What it does not do
 
