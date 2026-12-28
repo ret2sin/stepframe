@@ -217,6 +217,36 @@ int main(void) {
         old = page.evaluate("() => [...document.querySelectorAll('#fr .v.chg')].map((e) => e.textContent)")
         check(f"{lang}: the old value stands in front of the new one", old == ["0 → 9"], str(old))
 
+    # the Hints button takes all of that away and brings it back, and the page remembers it
+    shown = """() => [...document.querySelectorAll("#because:not([hidden]), .pin, .rd, .cell.at, .v.chg s, #rdkey")].filter((e) => e.offsetWidth).length"""
+    at_condition = lambda: page.evaluate("() => { go(T.steps.findLastIndex((s, i) => i && T.steps[i - 1].l === 3)); }")
+    at_condition(); before = page.evaluate(shown); page.click("#hints"); off = page.evaluate(shown)
+    page.evaluate("l => go(T.steps.findLastIndex((s, i) => i && T.steps[i - 1].l === l))", 5); plain = page.evaluate("() => document.querySelector('#fr .v.chg').textContent")
+    page.reload(); idle(page); kept = page.get_attribute("#hints", "aria-pressed"); page.click("#hints")
+    page.evaluate("() => run()"); idle(page); at_condition()
+    check("the Hints button turns the hints off and on", before >= 4 and off == 0 and plain == "9" and kept == "false" and page.evaluate(shown) == before, str([before, off, plain, kept, page.evaluate(shown)]))
+
+    # the values of a condition never cover code, however long the lines are
+    page.click("[data-l=c]")
+    pad = "x" * 90
+    for name, first, rest, where in (
+        ("behind a short line", "    if (n > 2) {", "        n = 0;\n    }", 3),
+        ("over a comment", "    if (n > 2) {" + " " * 30 + "// " + pad, "        n = 0; // " + pad + "\n    } // " + pad, 3),
+        ("on a line with room", '    if (n > 2) { puts("// ' + pad + '"); }', "    n = 0;", 4)):
+        page.evaluate("s => { replaceCode(s, 'x'); run(); }", "#include <stdio.h>\nint main(void) { int n = 3;\n" + first + "\n" + rest + "\n    return n;\n}\n"); idle(page)
+        page.evaluate("() => go(T.steps.findIndex((s) => s.q))"); page.wait_for_timeout(300)
+        spot = page.evaluate("""() => { const e = document.querySelector("#because"), b = e.getBoundingClientRect(), v = document.querySelector("#ed").getBoundingClientRect(),
+            [x, y] = e.style.transform.match(/[\\d.]+/g).map(Number), l = Math.round((y - 6) / LH) + 1, text = code.value.split("\\n")[l - 1].replace(/ *\\/\\/ x+$/, "");
+            return [l, e.textContent, x >= 10 + text.length * charWidth(), b.right <= v.right]; }""")
+        check(f"the values of a condition stand {name}", spot == [where, ("line 3: " if where != 3 else "") + "3 > 2true", True, True], str(spot))
+    width = page.viewport_size; page.set_viewport_size({"width": 390, "height": 844}); page.wait_for_timeout(300)
+    page.evaluate("s => { replaceCode(s, 'x'); run(); }", "int main(void) {\n    int n = 3;\n    if (n > 2) { n = 0; }\n    return n;\n}\n"); idle(page)
+    page.evaluate("() => go(T.steps.findIndex((s) => s.q))")
+    inside = "() => { const e = document.querySelector('#because'); return !e.hidden && e.getBoundingClientRect().right <= document.querySelector('#ed').getBoundingClientRect().right; }"
+    fits = [page.evaluate(inside)]
+    for w in (1280, 390): page.set_viewport_size({"width": w, "height": 844}); page.wait_for_timeout(300); fits.append(page.evaluate(inside))
+    check("the values of a condition stay in view when the window changes size", all(fits), str(fits)); page.set_viewport_size(width)
+
     # the Chunks view shows glibc's heap: a freed block goes into the tcache, and the view says so
     page.click("[data-l=c]")
     page.evaluate("s => { replaceCode(s, 'x'); run(); }", "#include <stdlib.h>\nint main(void) {\n    char *a = malloc(40), *b = malloc(40);\n    free(a);\n    return b == 0;\n}\n")

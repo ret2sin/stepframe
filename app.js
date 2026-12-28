@@ -44,10 +44,11 @@ const store = {
       } catch {} // full or switched off; the other one may still work
   },
 };
+let hints = store.get("hints") !== "0"; // index names, what was read, old values and the values of a condition
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "2.1.0",
+const VERSION = "2.1.1",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -1210,20 +1211,40 @@ function render() {
   clearTimeout(sayer);
   if (!playing) say();
 }
-/* Writes what a condition was decided on behind its line: 3 > 2, true. Behind a line that is too long it stays at the edge of the view. */
+/* a line with a comment at its end: [1] is the code before it. Quotes are skipped, since they can hold // and # too. */
+const REMARK = {
+  c: /^((?:[^"'/]|\/(?![/*])|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*?)\s*(?:\/\/.*|\/\*(?:(?!\*\/).)*(?:\*\/)?)$/,
+  python: /^((?:[^"'#]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*?)\s*#.*$/,
+};
+/* Writes what a condition was decided on behind its line: 3 > 2, true. It never covers code: where the line leaves no room it covers the comment
+   at the end of it, or else goes to the nearest line that has room and says which line it is about. */
 function because() {
   const e = $("#because"),
     q = T && !$("#stage").classList.contains("old") ? facts.asked : null;
   e.hidden = !q;
   if (!q) return;
-  const yes = T.lang === "c" ? ["true", "false"] : ["True", "False"];
-  e.replaceChildren(q[1], el("b", q[2] ? "yes" : "no", yes[q[2] ? 0 : 1]));
-  const line = code.value.slice(starts[q[0] - 1], starts[q[0]] ? starts[q[0]] - 1 : undefined).trimEnd();
-  let w = 0;
-  for (const c of line) w += c === "\t" ? 4 - (w % 4) : 1;
-  const end = 10 + w * charWidth() + 14,
-    edge = ed.scrollLeft + ed.clientWidth - $("#gut").offsetWidth - e.offsetWidth - 8;
-  e.style.transform = `translate(${Math.max(0, Math.min(end, edge))}px,${lineY(q[0])}px)`;
+  const yes = T.lang === "c" ? ["true", "false"] : ["True", "False"],
+    cw = charWidth(),
+    right = ed.scrollLeft + ed.clientWidth - $("#gut").offsetWidth - 8;
+  const write = (l) => e.replaceChildren(l ? `line ${l}: ` : "", q[1], el("b", q[2] ? "yes" : "no", yes[q[2] ? 0 : 1]));
+  /* puts it behind line l, if there is room between the end of the text and the edge of the view */
+  const behind = (l, bare) => {
+    if (l < 1 || l > starts.length) return false;
+    let line = code.value.slice(starts[l - 1], starts[l] ? starts[l] - 1 : undefined).trimEnd();
+    if (bare) line = line.match(REMARK[T.lang])?.[1] ?? line;
+    let w = 0;
+    for (const c of line) w += c === "\t" ? 4 - (w % 4) : 1;
+    const x = Math.max(ed.scrollLeft, 10 + w * cw + (w ? 14 : 0));
+    if (x + e.offsetWidth > right) return false;
+    e.style.transform = `translate(${x}px,${lineY(l)}px)`;
+    return true;
+  };
+  const place = (l) => behind(l) || behind(l, true);
+  write();
+  if (place(q[0])) return;
+  write(q[0]);
+  for (let d = 1; d < 9; d++) if (place(q[0] + d) || place(q[0] - d)) return;
+  e.hidden = true;
 }
 /* how wide one character of the editor is */
 function charWidth() {
@@ -1264,7 +1285,9 @@ let facts = { asked: null, reads: [], pins: [] };
 function gather(s, p) {
   const c = T.lang === "c",
     just = c ? s : p;
-  facts = { asked: just?.q || null, reads: just?.r || [], pins: s.x || [], c };
+  facts = hints
+    ? { asked: just?.q || null, reads: just?.r || [], pins: s.x || [] }
+    : { asked: null, reads: [], pins: [] };
 }
 const seenAt = (a, n) => {
     const r = facts.reads;
@@ -1281,7 +1304,7 @@ const seenAt = (a, n) => {
   standing = (id) => facts.pins.filter((x) => x[0] === id);
 /* The value before this step goes in front of the new one where there is room: 2 → 3 */
 const ARROW = " → ",
-  wasText = (v) => (v.chg && v.was != null && v.was !== v.s && !v.to ? v.was : null);
+  wasText = (v) => (hints && v.chg && v.was != null && v.was !== v.s && !v.to ? v.was : null);
 /* A cell value is {s: text, full, to: what it points at, ts: size of that, un: never set, p: pointer, chg: changed, info}. */
 const describe = (name, v) =>
   `${name} = ${v.full ?? v.s}${wasText(v) != null ? `, was ${v.was}` : ""}${v.rd ? "\nread by the line that just ran" : ""}${v.info ? "\n" + v.info : ""}`;
@@ -2975,6 +2998,7 @@ ed.addEventListener("scroll", () => {
   if (T) because();
   if (ed.scrollTop !== painted) paintView();
 });
+new ResizeObserver(() => T && because()).observe(ed); // there may be less room behind a line now, or more
 ed.addEventListener("mousedown", (e) => {
   if (e.target === ed || e.target.id === "wrap") {
     e.preventDefault();
@@ -3096,6 +3120,20 @@ $("#stage").addEventListener("click", (e) => {
   $(".pick").addEventListener("focusout", (e) => {
     if (e.relatedTarget && !e.relatedTarget.closest(".pick")) open(false);
   });
+}
+/* The Hints button: everything that explains a step, on or off at once. */
+{
+  const b = $("#hints"),
+    show = () => b.setAttribute("aria-pressed", hints);
+  show();
+  b.onclick = () => {
+    hints = !hints;
+    store.set("hints", hints ? "1" : "0");
+    show();
+    if (!T) return;
+    for (const st of seen.values()) st.above = st.side = undefined; // gives back the room the names of indexes took
+    render();
+  };
 }
 /* The sun and moon button. The page follows the viewer's theme until the reader picks the other one; picking the viewer's own theme again goes back to following it. */
 {
