@@ -47,7 +47,7 @@ const store = {
 const LIMIT = 20; // seconds a program may run
 const STEPS = 5000, // steps recorded at first
   MOST = 50000; // and at most, when the reader asks for more
-const VERSION = "2.0.2",
+const VERSION = "2.1.0",
   REPO = "https://github.com/ret2sin/stepframe";
 
 /* ---------- editor: a transparent text box on top of highlighted text ---------- */
@@ -1196,6 +1196,8 @@ function render() {
     );
     reveal(s.l);
   }
+  gather(s, p);
+  because();
   output(s, p);
   messages(s, last);
   look?.place ? showLook() : closeLook();
@@ -1208,6 +1210,29 @@ function render() {
   clearTimeout(sayer);
   if (!playing) say();
 }
+/* Writes what a condition was decided on behind its line: 3 > 2, true. Behind a line that is too long it stays at the edge of the view. */
+function because() {
+  const e = $("#because"),
+    q = T && !$("#stage").classList.contains("old") ? facts.asked : null;
+  e.hidden = !q;
+  if (!q) return;
+  const yes = T.lang === "c" ? ["true", "false"] : ["True", "False"];
+  e.replaceChildren(q[1], el("b", q[2] ? "yes" : "no", yes[q[2] ? 0 : 1]));
+  const line = code.value.slice(starts[q[0] - 1], starts[q[0]] ? starts[q[0]] - 1 : undefined).trimEnd();
+  let w = 0;
+  for (const c of line) w += c === "\t" ? 4 - (w % 4) : 1;
+  const end = 10 + w * charWidth() + 14,
+    edge = ed.scrollLeft + ed.clientWidth - $("#gut").offsetWidth - e.offsetWidth - 8;
+  e.style.transform = `translate(${Math.max(0, Math.min(end, edge))}px,${lineY(q[0])}px)`;
+}
+/* how wide one character of the editor is */
+function charWidth() {
+  const e = $("#wrap").appendChild(el("span", "", "0".repeat(50)));
+  e.style.cssText = "position:absolute;visibility:hidden";
+  const w = e.getBoundingClientRect().width / 50;
+  e.remove();
+  return w;
+}
 /* Tells screen readers about the step, once stepping has settled. */
 function say() {
   if (!T) return;
@@ -1217,6 +1242,7 @@ function say() {
   clearTimeout(sayer);
   sayer = setTimeout(() => {
     $("#say").textContent =
+      (facts.asked ? `The condition ${facts.asked[1]} is ${facts.asked[2] ? "true" : "false"}. ` : "") +
       `Step ${at + 1}. ${done ? "Finished at" : waiting() ? "Waiting for input at" : "Next is"} line ${s.l}: ${src}. ${changes.length ? "Changed: " + changes.slice(0, 4).join(", ") : "Nothing changed"}.`;
   }, 350);
 }
@@ -1231,14 +1257,53 @@ let CH = 7.8,
   mode = "values";
 const wide = (chars) => Math.ceil(chars * CH) + 9,
   MAXW = () => (mode === "bytes" ? 24 : 16);
+/* What the page knows about a step besides its values. asked: [line, the condition with its values, 1 or 0] of the line that just ran.
+   seenAt(address, bytes) and pinned(address, bytes): was that memory read, and which indexes such as i stand there. For Python an item is
+   an object's id and its place instead. */
+let facts = { asked: null, reads: [], pins: [] };
+function gather(s, p) {
+  const c = T.lang === "c",
+    just = c ? s : p;
+  facts = { asked: just?.q || null, reads: just?.r || [], pins: s.x || [], c };
+}
+const seenAt = (a, n) => {
+    const r = facts.reads;
+    for (let i = 0; i < r.length; i += 2) if (r[i] < a + n && a < r[i] + r[i + 1]) return true;
+    return false;
+  },
+  pinned = (a, n) => {
+    const out = [],
+      x = facts.pins;
+    for (let i = 0; i < x.length; i += 3) if (x[i] >= a && x[i] < a + n) out.push([x[i] - a, x[i + 1], x[i + 2]]);
+    return out;
+  },
+  took = (id, k) => facts.reads.some((r) => r[0] === id && r[1] === k),
+  standing = (id) => facts.pins.filter((x) => x[0] === id);
+/* The value before this step goes in front of the new one where there is room: 2 → 3 */
+const ARROW = " → ",
+  wasText = (v) => (v.chg && v.was != null && v.was !== v.s && !v.to ? v.was : null);
 /* A cell value is {s: text, full, to: what it points at, ts: size of that, un: never set, p: pointer, chg: changed, info}. */
-const describe = (name, v) => `${name} = ${v.full ?? v.s}${v.info ? "\n" + v.info : ""}`;
-/* o: key, name, get, avail, first (index to scroll to), note, and either n + max (a list) or rows + cols + widths (a table) with heads or label */
+const describe = (name, v) =>
+  `${name} = ${v.full ?? v.s}${wasText(v) != null ? `, was ${v.was}` : ""}${v.rd ? "\nread by the line that just ran" : ""}${v.info ? "\n" + v.info : ""}`;
+/* pins: [{i: the cell, or row: the row, n: the index that stands there}]
+   o: key, name, get, avail, first (index to scroll to), note, and either n + max (a list) or rows + cols + widths (a table) with heads or label */
 const DOWN = 16; // up to this many pointers are listed downwards, so that each arrow leaves on a row of its own
 function grid(o) {
   const st = seen.get(o.key) || {};
   seen.set(o.key, st);
-  const table = !!o.rows;
+  const table = !!o.rows,
+    pins = o.pins || [];
+  /* room for the names of indexes: above the cells and left of the rows. Once taken it stays, so nothing jumps while stepping */
+  if (pins.some((q) => q.i != null)) st.above = true;
+  const onRow = new Map(),
+    onCell = new Map();
+  for (const q of pins) {
+    const m = q.i != null ? onCell : onRow,
+      k = q.i ?? q.row;
+    m.set(k, m.has(k) ? `${m.get(k)}, ${q.n}` : q.n);
+  }
+  for (const n of onRow.values()) st.side = Math.max(st.side || 0, Math.min(n.length, 18));
+  const side = st.side ? Math.ceil(st.side * 7) + 10 : 0;
   let rows, cols, cw;
   if (table) {
     rows = o.rows;
@@ -1260,7 +1325,7 @@ function grid(o) {
   for (const w of cw) x.push(x.at(-1) + w);
   const total = x.at(-1),
     gutter = table || rows > 1,
-    gw = gutter ? wide(String(table ? rows - 1 : o.n).length) + 3 : 0,
+    gw = gutter ? wide(String(table ? rows - 1 : o.n).length) + 3 + side : 0,
     room = o.column ? DOWN : st.tall ? 28 : 8,
     vis = Math.min(rows, room),
     sb = rows > room ? 12 : 0;
@@ -1292,6 +1357,11 @@ function grid(o) {
   hd.append(hi);
   gu.append(gi);
   bd.append(space, bi);
+  const lane = st.above && el("div", "lane"),
+    onto = (i) => {
+      const c = i % cols;
+      return gw + x[c] + cw[c] / 2;
+    };
   if (gutter) g.append(el("div", "co"));
   g.append(hd);
   if (gutter) g.append(gu);
@@ -1337,6 +1407,11 @@ function grid(o) {
           const d = el("div", "", table ? r : r * cols);
           d.style.top = r * RH + "px";
           gi.append(d);
+          if (onRow.has(r)) {
+            const q = el("b", "pin", onRow.get(r));
+            q.style.top = r * RH + 3 + "px";
+            gi.append(q);
+          }
         }
         for (let c = c0; c < c1; c++) {
           const i = r * cols + c;
@@ -1347,7 +1422,8 @@ function grid(o) {
             "div",
             "cell" +
               (v.un ? " un" : "") +
-              (v.chg ? " chg" : "") +
+              (v.chg ? " chg" : v.rd ? " rd" : "") +
+              (onCell.has(i) ? " at" : "") +
               (v.p && !v.to ? " p" : "") +
               (o.left ? " l" : "") +
               (st.find === i ? " find" : ""),
@@ -1356,12 +1432,57 @@ function grid(o) {
           if (v.to) {
             d.append(el("span", "dot"));
             G.ptrs.push({ el: d.firstChild, to: v.to, ts: v.ts, ag: v.ag });
-          } else d.textContent = v.s;
+          } else {
+            const w = wasText(v);
+            if (w != null && w !== '""' && wide(w.length + 3 + v.s.length) <= cw[c]) d.append(el("s", "", w), ARROW);
+            d.append(v.s);
+          }
           d.title = describe(label(i), v);
           if (v.place) d.place = { ...v.place, name: label(i) };
           bi.append(d);
         }
       }
+      if (lane) {
+        lane.replaceChildren();
+        for (const [i, n] of onCell) {
+          const c = i % cols,
+            m = x[c] + cw[c] / 2 - l;
+          if (m < 0 || m > bw) continue;
+          const q = el("b", "pin", n);
+          q.style.left = onto(i) - l + "px";
+          lane.append(q);
+        }
+      }
+    },
+    /* a name that moved since the last step slides over */
+    slide() {
+      const old = st.pins || new Map(),
+        now = (st.pins = new Map());
+      for (const [m, to, axis] of [
+        [onCell, onto, "X"],
+        [onRow, (r) => r * RH, "Y"],
+      ])
+        for (const [k, n] of m) {
+          const p = to(k);
+          now.set(n, axis + p);
+          const was = old.get(n);
+          if (
+            !was ||
+            was[0] !== axis ||
+            +was.slice(1) === p ||
+            flow.calm.matches ||
+            (playing && +$("#speed").value > 5)
+          )
+            continue;
+          const e = [...(axis === "X" ? lane : gi).querySelectorAll(".pin")].find((e) => e.textContent === n);
+          e?.animate(
+            [{ transform: `${axis === "X" ? "translateX(-50%) " : ""}translate${axis}(${+was.slice(1) - p}px)` }, {}],
+            {
+              duration: 180,
+              easing: "cubic-bezier(.2,.8,.2,1)",
+            },
+          );
+        }
     },
     show(i, force) {
       const r = Math.floor(i / cols),
@@ -1417,7 +1538,10 @@ function grid(o) {
       bd.scrollTop = st.t || 0;
       bd.scrollLeft = st.l || 0;
       if (o.first >= 0) G.show(o.first);
+      else if (rows > 8 && (onCell.size || onRow.size))
+        G.show(onCell.size ? [...onCell.keys()].at(-1) : [...onRow.keys()].at(-1) * cols);
       G.paint();
+      G.slide();
     },
   };
   bd.addEventListener("scroll", () => {
@@ -1457,6 +1581,7 @@ function grid(o) {
     t.append(n, o.note || "");
     box.append(t);
   } else if (o.note) box.append(el("div", "tools", o.note));
+  if (lane) box.append(lane);
   box.append(g);
   grids.push(G);
   return [box, G];
@@ -1786,6 +1911,13 @@ function differs(r, off, n) {
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return true;
   return !!read(o, off, n, 1)?.includes(0) && !blank(r, off, n);
 }
+/* the text of a value at the step before, or null if it had none */
+function wasThere(t, r, off, f) {
+  const o = before?.get(r.a + ":" + r.s);
+  if (!o || mode === "bytes") return null;
+  const v = brief(t, { ...o, a: r.a }, off, f);
+  return v.un || v.to || v.s === "—" ? null : v.s;
+}
 function firstChange(r, off, len) {
   const o = before?.get(r.a + ":" + r.s);
   if (!o || o.m === r.m || o.m < 0 || r.m < 0) return -1;
@@ -1831,6 +1963,7 @@ function cArray(t, n, r, off, avail, key, path) {
     box.append(el("span", "un", "empty"));
     return box;
   }
+  const marks = pinned(r.a + off, got * z);
   const inner = d.k === "arr" && !isAgg(d.t) && T.types[d.t].k !== "char",
     note =
       got < n
@@ -1860,9 +1993,14 @@ function cArray(t, n, r, off, avail, key, path) {
         }
     if (!st.same && fc >= 0) {
       const c = cols.findLastIndex((c) => c[1] <= fc % z),
-        v = brief(cols[c][2], r, off + Math.floor(fc / z) * z + cols[c][1], cols[c][3]);
+        p = off + Math.floor(fc / z) * z + cols[c][1],
+        v = brief(cols[c][2], r, p, cols[c][3]);
       if (inner) mx = Math.max(mx, v.s.length);
-      else wd[c] = Math.max(wd[c], v.to ? 2 : v.s.length);
+      else {
+        const w = wasThere(cols[c][2], r, p, cols[c][3]),
+          both = w != null && w !== v.s && w !== '""' ? w.length + 3 + v.s.length : 0;
+        wd[c] = Math.max(wd[c], v.to ? 2 : v.s.length, both < 15 ? both : 0);
+      }
     }
     st.wd = inner ? null : wd;
     st.mx = mx;
@@ -1882,11 +2020,22 @@ function cArray(t, n, r, off, avail, key, path) {
       avail,
       note,
       first: fc < 0 ? -1 : at(fc),
+      pins: marks.flatMap(([o, s, n]) => {
+        const k = at(o),
+          c = cols[k % cols.length];
+        return o % z === 0 && s === z
+          ? [{ row: o / z, n }]
+          : c[1] === o % z && T.types[c[2]].s === s
+            ? [{ i: k, n }]
+            : [];
+      }),
       get: (_, i, c) => {
         const q = cols[c],
           p = off + i * z + q[1],
           v = brief(q[2], r, p, q[3]);
         v.chg = differs(r, p, size(q[2], q[3]));
+        v.was = v.chg ? wasThere(q[2], r, p, q[3]) : null;
+        v.rd = seenAt(r.a + p, size(q[2], q[3]));
         v.place = { ...r.place, off: p, t: q[2], f: q[3] };
         return v;
       },
@@ -1933,9 +2082,12 @@ function cArray(t, n, r, off, avail, key, path) {
       avail,
       note,
       first: fc < 0 ? -1 : Math.floor(fc / z),
+      pins: marks.filter((q) => q[1] === z && q[0] % z === 0).map(([o, , n]) => ({ [down ? "row" : "i"]: o / z, n })),
       get: (i) => {
         const v = one(i);
         v.chg = differs(r, off + i * z, z);
+        v.was = v.chg ? wasThere(t, r, off + i * z) : null;
+        v.rd = seenAt(r.a + off + i * z, z);
         v.place = { ...r.place, off: off + i * z, t };
         return v;
       },
@@ -1972,6 +2124,11 @@ function cStruct(t, r, off, avail, key, path) {
   targets.push({ a: r.a + off, s: d.s, el: b, row: d.s, ag: 1 });
   return b;
 }
+/* the old value of a variable, crossed out in front of the new one */
+function before1(x, v) {
+  const w = wasText(v);
+  if (w != null && w.length + v.s.length < 29) x.append(el("s", "", w), ARROW);
+}
 function cVar(name, t, r, off, avail, key, path, f) {
   const d = T.types[t],
     row = el("div", "var" + (isAgg(t) ? " big" : "")),
@@ -1990,14 +2147,21 @@ function cVar(name, t, r, off, avail, key, path, f) {
   }
   const v = scalar(t, r, off, f),
     chg = differs(r, off, size(t, f)),
-    x = el("span", "v" + (v.un ? " un" : "") + (v.p ? " p" : "") + (chg ? " chg" : ""));
+    x = el("span", "v" + (v.un ? " un" : "") + (v.p ? " p" : ""));
+  v.chg = chg;
+  v.was = chg ? wasThere(t, r, off, f) : null;
+  v.rd = seenAt(r.a + off, size(t, f));
+  if (chg || v.rd) x.classList.add(chg ? "chg" : "rd");
   x.title = describe(path, v);
   x.place = h.place;
   if (chg) changes.push(`${path} is ${v.s}`);
   if (v.to && mode !== "chunks") {
     x.append(el("span", "dot"));
     sources.push({ el: x.firstChild, to: v.to, ts: v.ts, ag: v.ag, back: r.heap && S.back.has(f?.[0]) });
-  } else x.textContent = v.to && mode === "chunks" ? v.full : v.s;
+  } else {
+    before1(x, v);
+    x.append(v.to && mode === "chunks" ? v.full : v.s);
+  }
   /* in an object the arrow, or the name of what it leads to, already says what a pointer is for */
   const plain = mode === "bytes" || (mode === "values" && r.heap && f && d.k === "ptr" && T.types[d.t].k !== "char");
   row.append(h, ...(plain ? [] : [el("span", "ty", d.n)]), x, where);
@@ -2182,18 +2346,25 @@ function drawPython(s, p, F, H, fw, hw) {
           : { s: "…", full: "not kept: there are too many objects", un: 1 }
         : { s: v[1], full: v[1], info: v[0] };
   const width = (v) => (v == null ? 1 : typeof v === "number" ? 2 : v[1].length);
-  const slot = (name, v, chg, place, own) => {
-    const c = value(v),
-      x = el("span", "v" + (chg ? " chg" : "") + (c.un ? " un" : ""));
-    x.title = describe(name, c);
-    x.place = { ...place, name };
-    if (chg) changes.push(`${name} is ${c.s}`);
-    if (c.to) {
-      x.append(el("span", "dot"));
-      sources.push({ el: x.firstChild, to: c.to, back: own && S.back.has(name) });
-    } else x.textContent = c.s;
-    return x;
-  };
+  /* was: the value before, as it was recorded */
+  const plain = (v) => (Array.isArray(v) ? v[1] : null),
+    slot = (name, v, chg, place, own, was) => {
+      const c = value(v),
+        x = el("span", "v" + (chg ? " chg" : "") + (c.un ? " un" : ""));
+      c.chg = chg;
+      c.was = plain(was);
+      x.title = describe(name, c);
+      x.place = { ...place, name };
+      if (chg) changes.push(`${name} is ${c.s}`);
+      if (c.to) {
+        x.append(el("span", "dot"));
+        sources.push({ el: x.firstChild, to: c.to, back: own && S.back.has(name) });
+      } else {
+        before1(x, c);
+        x.append(c.s);
+      }
+      return x;
+    };
   frames.forEach((f, i) => {
     if (f.gap) return F.append(el("div", "gap", `${num(f.gap)} more calls`));
     const b = el("section", "frame" + (i === frames.length - 1 ? " top" : "")),
@@ -2212,7 +2383,14 @@ function drawPython(s, p, F, H, fw, hw) {
       const r = el("div", "var"),
         n = el("span", "nm" + (ret ? " p" : ""), k);
       n.title = k;
-      const x = slot(k, v, was && was.get(k) !== J(v), { c: f.c, n: k, all: !f.n });
+      const x = slot(
+        k,
+        v,
+        was && was.get(k) !== J(v),
+        { c: f.c, n: k, all: !f.n },
+        false,
+        was?.has(k) ? JSON.parse(was.get(k)) : null,
+      );
       n.place = x.place;
       r.append(n, x);
       if (mode === "addr" && typeof v === "number") r.append(el("span", "ad", hex(v)));
@@ -2298,10 +2476,16 @@ function drawPython(s, p, F, H, fw, hw) {
         avail: hw,
         first,
         note: `Each row is its own ${node(rows[0]).t}`,
+        pins: [
+          ...standing(id).map(([, k, n]) => ({ row: k, n })),
+          ...rows.flatMap((r, i) => standing(r).map(([, k, n]) => ({ i: i * cs + k, n }))),
+        ],
         get: (_, r, c) => {
           const v = value(item(node(rows[r]), c));
           if (v) {
             v.chg = !!old?.has(rows[r]) && chg(oldAt(r, c), item(node(rows[r]), c));
+            v.was = v.chg ? plain(oldAt(r, c)) : null;
+            v.rd = took(rows[r], c);
             v.place = { id: rows[r], k: c, t: node(rows[r]).t };
           }
           return v;
@@ -2342,6 +2526,7 @@ function drawPython(s, p, F, H, fw, hw) {
                 label: (r, c) => at(r * cols + c),
               }),
           avail: hw,
+          pins: flat ? standing(id).map(([, i, n]) => ({ i, n })) : [],
           note: [note, n.h.length > 2 ? "The last dimension runs across" : ""].filter(Boolean).join(". "),
           first,
           get: (i, r, c) => {
@@ -2349,6 +2534,8 @@ function drawPython(s, p, F, H, fw, hw) {
             if (k >= L) return null;
             const v = value(item(n, k));
             v.chg = same && chg(was(k), item(n, k));
+            v.was = v.chg ? plain(was(k)) : null;
+            v.rd = took(id, k);
             v.place = { id, k, t: n.t };
             return v;
           },
@@ -2376,12 +2563,15 @@ function drawPython(s, p, F, H, fw, hw) {
         name,
         ...(down ? { rows: L, cols: 1, widths: [mx], column: 1, label: (i) => `${name}[${i}]` } : { n: L, max: mx }),
         avail: hw,
+        pins: standing(id).map(([, i, n]) => ({ [down ? "row" : "i"]: i, n })),
         note,
         first,
         get: (i) => {
           const v = value(item(n, i));
           if (v) {
             v.chg = chg(was(i), item(n, i));
+            v.was = v.chg ? plain(was(i)) : null;
+            v.rd = took(id, i);
             if (/^(list|tuple)$/.test(n.b)) v.place = { id, k: i, t: n.t }; // the items of a set have no fixed places
           }
           return v;
@@ -2391,15 +2581,20 @@ function drawPython(s, p, F, H, fw, hw) {
     } else {
       const was = new Map();
       if (prev?.c) for (const c of prev.c) for (const q of T.chunks[c]) was.set(J(q[0]), J(q[1]));
-      const ch = (q) => !!prev && was.get(J(q[0])) !== J(q[1]);
+      const ch = (q) => !!prev && was.get(J(q[0])) !== J(q[1]),
+        older = (q) => (was.has(J(q[0])) ? plain(JSON.parse(was.get(J(q[0])))) : null);
       if (n.k === "dict") {
+        const st = seen.get("dict " + key) || {}; // as wide as it once was, so it does not jump back
+        seen.set("dict " + key, st);
         let a = 3,
-          b = 5,
+          b = st.b || 5,
           first = -1;
         for (const c of n.c)
           for (const q of T.chunks[c]) {
             a = Math.max(a, width(q[0]));
             b = Math.max(b, width(q[1]));
+            const w = ch(q) && Array.isArray(q[1]) ? older(q) : null;
+            if (w != null && w.length + q[1][1].length < 12) b = st.b = Math.max(b, w.length + 3 + q[1][1].length);
           }
         if (prev)
           for (let i = 0; i < L; i++)
@@ -2415,6 +2610,7 @@ function drawPython(s, p, F, H, fw, hw) {
           widths: [a, b],
           heads: ["key", "value"],
           left: 1,
+          pins: standing(id).map(([, k, n]) => ({ row: k, n })),
           avail: hw,
           note,
           first,
@@ -2422,6 +2618,8 @@ function drawPython(s, p, F, H, fw, hw) {
           get: (_, r, c) => {
             const v = value(item(n, r)[c]);
             v.chg = c === 1 && ch(item(n, r));
+            v.was = v.chg ? older(item(n, r)) : null;
+            v.rd = c === 1 && took(id, r);
             if (c) v.place = { id, k: J(item(n, r)[0]), t: n.t };
             return v;
           },
@@ -2433,7 +2631,17 @@ function drawPython(s, p, F, H, fw, hw) {
           for (const q of T.chunks[c]) {
             const r = el("div", "var"),
               k = q[0][1].replace(/^['"]|['"]$/g, "");
-            r.append(el("span", "nm", k), slot(k, q[1], ch(q), { id, k: J(q[0]), t: n.t }, true));
+            r.append(
+              el("span", "nm", k),
+              slot(
+                k,
+                q[1],
+                ch(q),
+                { id, k: J(q[0]), t: n.t },
+                true,
+                was.has(J(q[0])) ? JSON.parse(was.get(J(q[0]))) : null,
+              ),
+            );
             b.append(r);
           }
         o.append(b);
@@ -2764,6 +2972,7 @@ $("#gut").onclick = (e) => {
   if (l) toggleStop(+l.dataset.line);
 };
 ed.addEventListener("scroll", () => {
+  if (T) because();
   if (ed.scrollTop !== painted) paintView();
 });
 ed.addEventListener("mousedown", (e) => {

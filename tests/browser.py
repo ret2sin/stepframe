@@ -201,6 +201,22 @@ int main(void) {
     marked = page.evaluate("() => [...document.querySelectorAll('#fr .chg')].map((e) => e.textContent + e.title.split(' ')[0])")
     check("structs inside a table of structs are shown value by value", marked == ['"waves"l[1].songs[2]'], str(marked))
 
+    # index names at their elements, what a line read, old values, and the values of a condition, in both languages
+    for lang, source, line, want in (
+        ("c", "int main(void) {\n    int a[4] = {4, 7, 9, 2}, i = 0, n = 0;\n    while (i < 3 && a[i] != 9)\n        i++;\n    n = a[i];\n    return n;\n}\n", 3, "2 < 3 && 9 != 9false"),
+        ("python", "a = [4, 7, 9, 2]\ni = n = 0\nwhile i < 3 and a[i] != 9:\n    i += 1\nn = a[i]\nprint(n)\n", 3, "2 < 3 and 9 != 9False")):
+        page.click(f"[data-l={lang}]"); page.evaluate("s => { replaceCode(s, 'x'); run(); }", source); idle(page)
+        page.evaluate("l => go(T.steps.findLastIndex((s, i) => i && T.steps[i - 1].l === l))", line); page.wait_for_timeout(300)
+        seen = page.evaluate("""() => {
+            const pin = document.querySelector(".lane .pin"), r = pin?.getBoundingClientRect(), at = document.querySelector(".cell.at")?.getBoundingClientRect();
+            return [document.querySelector("#because").textContent, pin?.textContent, !!at && Math.abs(r.x + r.width / 2 - at.x - at.width / 2) < 3,
+                document.querySelector(".cell.at.rd")?.textContent];
+        }""")
+        check(f"{lang}: the condition, the index and what was read are shown", seen == [want, "i", True, "9"], str(seen))
+        page.evaluate("l => go(T.steps.findLastIndex((s, i) => i && T.steps[i - 1].l === l))", 5)
+        old = page.evaluate("() => [...document.querySelectorAll('#fr .v.chg')].map((e) => e.textContent)")
+        check(f"{lang}: the old value stands in front of the new one", old == ["0 → 9"], str(old))
+
     # the Chunks view shows glibc's heap: a freed block goes into the tcache, and the view says so
     page.click("[data-l=c]")
     page.evaluate("s => { replaceCode(s, 'x'); run(); }", "#include <stdlib.h>\nint main(void) {\n    char *a = malloc(40), *b = malloc(40);\n    free(a);\n    return b == 0;\n}\n")

@@ -4,7 +4,7 @@ pyworker.js loads this file into Pyodide (CPython compiled to WebAssembly) and c
 The recording is a dict of tables. Steps refer to frames, heap chunks and values by index, so
 anything that does not change between steps is stored once.
 """
-import sys, io, json, base64, time, os, re, random, shutil, builtins, enum, traceback, linecache, atexit, collections, types as T
+import sys, io, ast, json, base64, time, os, re, random, shutil, builtins, enum, traceback, linecache, atexit, collections, types as T
 import asyncio
 from operator import is_
 
@@ -120,7 +120,164 @@ def inline(o):
     return [name_of(t), r] if len(r) <= 80 and "\n" not in r else None
 
 
+class Skip(Exception):
+    """This expression cannot be worked out without running the program's own code."""
+
+
+NUM, PLAIN = (int, float, bool), (int, float, bool, str, type(None))
+MATH = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b, ast.FloorDiv: lambda a, b: a // b, ast.Mod: lambda a, b: a % b, ast.Div: lambda a, b: a / b}
+CMP = {ast.Eq: ("==", lambda a, b: a == b), ast.NotEq: ("!=", lambda a, b: a != b), ast.Lt: ("<", lambda a, b: a < b), ast.LtE: ("<=", lambda a, b: a <= b), ast.Gt: (">", lambda a, b: a > b),
+       ast.GtE: (">=", lambda a, b: a >= b), ast.Is: ("is", lambda a, b: a is b), ast.IsNot: ("is not", lambda a, b: a is not b), ast.In: ("in", lambda a, b: a in b), ast.NotIn: ("not in", lambda a, b: a not in b)}
+BOXES = (list, tuple, dict, set, frozenset, collections.deque, str, bytes, bytearray, range)
+
+
+class Reader(ast.NodeVisitor):
+    """Finds, in the source, the conditions, the subscripts that every run of a line reads, and the subscripts with a variable in them.
+    What they stand for is worked out from the variables alone: only plain values and plain containers, never the program's own code."""
+    def __init__(self, src):
+        self.read = []                                     # the items that get() came across
+        self.tests, self.loads, self.sites, self.path = {}, {}, {}, []
+        self.unsure = 0                                      # above 0: in a part of the line that may not run
+        try: self.visit(ast.parse(src))
+        except (RecursionError, SyntaxError, ValueError): pass
+
+    def scope(self, node):
+        for d in node.decorator_list: self.visit(d)
+        self.path.append(node.name + ("" if isinstance(node, ast.ClassDef) else ".<locals>"))
+        for x in node.body: self.visit(x)
+        self.path.pop()
+    visit_FunctionDef = visit_AsyncFunctionDef = visit_ClassDef = scope
+
+    def visit_If(self, node):
+        if not isinstance(node.test, ast.Constant): self.tests[node.test.lineno] = node.test
+        self.generic_visit(node)
+    visit_While = visit_If
+
+    def maybe(self, *nodes):
+        self.unsure += 1
+        for n in nodes: self.visit(n)
+        self.unsure -= 1
+    def visit_BoolOp(self, node): self.visit(node.values[0]); self.maybe(*node.values[1:])
+    def visit_IfExp(self, node): self.visit(node.test); self.maybe(node.body, node.orelse)
+    def visit_Lambda(self, node): pass
+    def visit_ListComp(self, node): pass
+    visit_SetComp = visit_DictComp = visit_GeneratorExp = visit_ListComp
+
+    def visit_Subscript(self, node):
+        self.generic_visit(node)
+        if isinstance(node.slice, (ast.Slice, ast.Tuple)): return
+        if isinstance(node.ctx, ast.Load) and not self.unsure: self.loads.setdefault(node.lineno, []).append(node)
+        if isinstance(node.slice, ast.Constant): return
+        name, mine = ast.unparse(node.slice), self.sites.setdefault(".".join(self.path).removesuffix(".<locals>") or "<module>", [])
+        if len(name) < 15 and len(mine) < 24 and all(ast.dump(node.value) != ast.dump(n.value) or name != k for k, n in mine): mine.append((name, node))
+
+    def get(self, n, f):
+        """The value of expression n in frame f."""
+        t = type(n)
+        if t is ast.Constant: return n.value
+        if t is ast.Name:
+            for d in (f.f_locals, f.f_globals):
+                if n.id in d: return d[n.id]
+            raise Skip
+        if t is ast.Subscript:
+            o, i = self.get(n.value, f), self.get(n.slice, f)
+            k = self.place(o, i)                           # raises Skip unless reading it is safe
+            if type(o) not in PRIM: self.read.append([id(o), k])
+            return o[i]
+        if t is ast.Attribute:
+            o = self.get(n.value, f); c = type(o)
+            if module_of(c) != "__main__" or issubclass(c, type) or any(n.attr in vars_of(b) for b in mro_of(c)[:-1]): raise Skip
+            d = object.__getattribute__(o, "__dict__")
+            if n.attr not in d: raise Skip
+            return d[n.attr]
+        if t is ast.Call and type(n.func) is ast.Name and n.func.id == "len" and len(n.args) == 1 and not n.keywords and "len" not in f.f_locals and "len" not in f.f_globals:
+            o = self.get(n.args[0], f)
+            if type(o) in BOXES: return len(o)
+        if t is ast.BinOp and type(n.op) in MATH:
+            a, b = self.get(n.left, f), self.get(n.right, f)
+            if type(a) in NUM and type(b) in NUM and abs(a) < 1e15 and abs(b) < 1e15: return MATH[type(n.op)](a, b)
+        if t is ast.UnaryOp and type(n.op) is ast.USub:
+            a = self.get(n.operand, f)
+            if type(a) in NUM: return -a
+        raise Skip
+
+    def place(self, o, i):
+        """Which item of the container o stands at o[i], counted from 0."""
+        t = type(o)
+        if t is dict:
+            if len(o) > 2000 or type(i) not in PLAIN or not set(map(type, o)) <= set(PLAIN) or i not in o: raise Skip
+            return next(k for k, x in enumerate(o) if x == i)
+        if t not in (list, tuple, str, bytes, bytearray, collections.deque) and not (NP and t is NP.ndarray and o.ndim == 1) or not isinstance(i, int) or not -len(o) <= i < len(o): raise Skip
+        return int(i) % len(o)
+
+    def say(self, n, f):
+        """(value, text) of a condition: x > 2 becomes 3 > 2."""
+        t = type(n)
+        if t is ast.Compare:
+            left = self.get(n.left, f); text, ok = self.show(left, n.left), True
+            for op, right in zip(n.ops, n.comparators):
+                if not ok: text += f" {CMP[type(op)][0]} …"; continue
+                r, (sign, do) = self.get(right, f), CMP[type(op)]
+                fine = type(op) in (ast.Is, ast.IsNot) or type(left) in PLAIN and (type(r) in PLAIN and type(op) not in (ast.In, ast.NotIn) or type(op) in (ast.In, ast.NotIn) and
+                            (type(r) is range or type(r) is str and type(left) is str or type(r) in (dict, list, tuple, set, frozenset) and len(r) < 500 and set(map(type, r)) <= set(PLAIN)))
+                if not fine: raise Skip
+                ok = do(left, r); text += f" {sign} {self.show(r, right)}"; left = r
+            return ok, text
+        if t is ast.BoolOp:
+            word, stop = ("and", False) if type(n.op) is ast.And else ("or", True)
+            parts, v = [], None
+            for k, x in enumerate(n.values):
+                if k and bool(v) is stop: parts.append("…"); continue
+                v, text = self.say(x, f); parts.append(f"({text})" if type(x) is ast.BoolOp else text)
+            return v, f" {word} ".join(parts)
+        if t is ast.UnaryOp and type(n.op) is ast.Not:
+            v, text = self.say(n.operand, f)
+            return not v, f"not ({text})" if " " in text else f"not {text}"
+        v = self.get(n, f)
+        if type(v) not in PLAIN and type(v) not in BOXES: raise Skip
+        return bool(v), self.show(v, n)
+
+    def show(self, v, n):
+        if type(v) in PLAIN: r = repr(v)
+        elif type(v) in BOXES: r = repr(v) if len(v) < 6 and all(type(x) in PLAIN for x in v) else ast.unparse(n)
+        else: r = ast.unparse(n)
+        return r if len(r) < 25 else r[:22] + "…"
+
+    def attempt(self, do, *a):
+        try: return do(*a)
+        except Exception: return None
+
+    def facts(self, frame, stack, line):
+        """What the page draws besides the values. q: the condition on the line that runs next; r: the items it reads; x: where indexes stand."""
+        r, had = {}, set()
+        if line:
+            self.read = []
+            n = self.tests.get(frame.f_lineno); q = n and self.attempt(self.say, n, frame)
+            if q: r["q"] = [n.lineno, q[1][:80], 1 if q[0] else 0]
+            else: self.read = []
+            for n in self.loads.get(frame.f_lineno, ()): self.attempt(self.get, n, frame)
+            if self.read: r["r"] = self.read[:200]
+        x = []
+        for f in reversed(stack):
+            c = f.f_code
+            if len(had) == 4: break
+            if c in had: continue
+            had.add(c)
+            for name, n in self.sites.get(c.co_qualname, ()):
+                at = self.attempt(self.find, n, f)
+                if at: x.append([*at, name])
+        if x: r["x"] = x
+        return r
+
+    def find(self, n, f):
+        """Where the item o[i] stands. A negative index gets no mark: a[i - 1] at the start of a loop is rarely meant as the last item."""
+        o, i = self.get(n.value, f), self.get(n.slice, f)
+        k = self.place(o, i)
+        return None if type(o) in PRIM or type(o) is not dict and i < 0 else [id(o), k]
+
+
 class Recorder:
+    reader = None
     def __init__(self, max_steps, limit, send):
         self.echo = []
         self.steps, self.frames, self.heaps, self.nodes, self.chunks = [], Table(), Table(), Table(), Table()
@@ -241,7 +398,7 @@ class Recorder:
                   if not (k.startswith("__") and k.endswith("__")) and not k.startswith(".")]
             if event in ("return", "yield") and f is frame and not top: vs.append([f"{event} value", self.value(arg, todo), 1])
             fs.append(self.frames.add({"n": "" if top else f.f_code.co_name, "l": f.f_lineno, "v": vs, "c": self.calls[i][1]}))
-        self.steps.append(dumps({"l": frame.f_lineno, "f": fs, "h": self.heap(todo), "o": self.out.tell(), "e": event, "m": note}, separators=(",", ":")))
+        self.steps.append(dumps({"l": frame.f_lineno, "f": fs, "h": self.heap(todo), "o": self.out.tell(), "e": event, "m": note, **(self.reader.facts(frame, stack, event == "line") if self.reader else {})}, separators=(",", ":")))
 
     def number(self, i, f, new):
         """Every call has a number, so the page can follow one call through the whole run. A generator keeps its number while it waits."""
@@ -421,6 +578,7 @@ def run(src, stdin, max_steps, limit, send, more, now, args=()):
     except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
         return send(dumps({"compile": "".join(traceback.format_exception_only(type(e), e)).strip(), "line": getattr(e, "lineno", None)}))
     rec, clock = Recorder(max_steps, limit, send), Clock()
+    rec.reader = Reader(src)
     old = sys.stdin, sys.stdout, sys.stderr, sys.modules["__main__"], sys.argv, sys.getrecursionlimit(), list(sys.path), os.getcwd(), dict(vars(builtins))
     old_time, old_loops = (time.sleep, time.time, time.monotonic, time.perf_counter), (asyncio.new_event_loop, asyncio.events.new_event_loop, asyncio.run)
     running = asyncio.events._get_running_loop()

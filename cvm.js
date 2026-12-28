@@ -1475,7 +1475,7 @@ function ptmalloc(M) {
     }
     for (;;) {
       let kept = false;
-      for (let k = 0, p; k < 10000 && (p = bk(UNSORTED)) !== UNSORTED; ) {
+      for (let k = 0, p; k < 10000 && (p = bk(UNSORTED)) !== UNSORTED;) {
         const b = bk(p),
           z = size(p),
           next = p + z;
@@ -1781,7 +1781,13 @@ function ptmalloc(M) {
         for (let i = 0; i < 64; i++) {
           const c = safe(() => count(i), 0);
           if (!c) continue;
-          const got = chain("t", safe(() => rd(entry(i)), 0), (p) => M.reveal(p), 8, () => `tcache ${i}`);
+          const got = chain(
+            "t",
+            safe(() => rd(entry(i)), 0),
+            (p) => M.reveal(p),
+            8,
+            () => `tcache ${i}`,
+          );
           T.push([i, 16 * i + 32, c, got.length]);
         }
         if (T.length) lists.push(["tcache", T]);
@@ -1789,14 +1795,24 @@ function ptmalloc(M) {
       /* fastbins: 10 singly-linked lists, pointers mixed with their address */
       const F = [];
       for (let i = 0; i < 10; i++) {
-        const got = chain("f", safe(() => rd(FAST + 8 * i), 0), (p) => M.reveal(p), 40, () => "fastbin");
+        const got = chain(
+          "f",
+          safe(() => rd(FAST + 8 * i), 0),
+          (p) => M.reveal(p),
+          40,
+          () => "fastbin",
+        );
         if (got.length) F.push([(i + 1) * 16 + 16, got.length]);
       }
       if (F.length) lists.push(["fastbins", F]);
       /* the 127 doubly-linked bins; bin 1 is the unsorted list */
-      const U = chain("u", safe(() => fd(UNSORTED), UNSORTED), (p) => fd(p - 16 + 16), 200, () => "unsorted").filter(
-        (c) => c !== UNSORTED - 16,
-      );
+      const U = chain(
+        "u",
+        safe(() => fd(UNSORTED), UNSORTED),
+        (p) => fd(p - 16 + 16),
+        200,
+        () => "unsorted",
+      ).filter((c) => c !== UNSORTED - 16);
       if (U.length) lists.push(["unsorted", U.map((c) => [c, safe(() => usize(c), 0)])]);
       const bins = [];
       for (let i = 2; i < 128; i++) {
@@ -2208,6 +2224,15 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         dirty(s, o, n);
       }
     };
+    /* What the line that is running reads, as [address, bytes, address, bytes, ...], for the page to light up. Two texts that are compared
+       byte by byte grow side by side, so the last two places are tried. */
+    let seenR = [];
+    const saw = (p, n) => {
+      const L = seenR.length;
+      for (let k = L - 2; k >= 0 && k >= L - 4; k -= 2)
+        if (seenR[k] + seenR[k + 1] === p) return void (seenR[k + 1] += n);
+      if (L < 400) seenR.push(p, n);
+    };
     const LD = {},
       SV = {};
     const def = (k, n, g, st) => {
@@ -2215,6 +2240,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const s = at(p, n, 0),
           o = p - s.b;
         if (!s.sh[o] || !s.sh[o + n - 1]) unset(p, s, o);
+        if (!quiet && !fast) saw(p, n);
         return g(s.d, o);
       };
       SV[k] = (p, v) => {
@@ -2308,6 +2334,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       if (!n) return { d: new Uint8Array(0), s: new Uint8Array(0) };
       const s = at(p, n, 0),
         o = p - s.b;
+      if (!quiet && !fast) saw(p, n);
       return { d: s.u.slice(o, o + n), s: s.sh.slice(o, o + n) };
     };
     const putBytes = (p, b) => {
@@ -2343,6 +2370,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           if (e > o) {
             if (odd(s, o, e - o + 1) >= 0) trespass(s, o, e - o + 1, 0);
           }
+          if (!quiet && !fast) saw(p, e - o + 1);
           for (let k = o; k <= e; k++)
             if (!s.sh[k]) {
               unset(s.b + k, s, k);
@@ -2435,9 +2463,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         reveal(p) {
           const s = seg8(p, 0),
             o = p - s.b;
-          return (
-            ((s.d.getUint32(o + 4, true) ^ hi32(p)) | 0) * 4294967296 + ((s.d.getUint32(o, true) ^ lo32(p)) >>> 0)
-          );
+          return ((s.d.getUint32(o + 4, true) ^ hi32(p)) | 0) * 4294967296 + ((s.d.getUint32(o, true) ^ lo32(p)) >>> 0);
         },
         copy: (d, s, n) => putBytes(d, getBytes(s, n)),
         clear: (p, n) => zero(p, n),
@@ -2756,7 +2782,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       let v;
       quiet++;
       try {
-        v = PT.view(HEAP.b, HEAP.b + heapTop, [...liveBlk.values()].filter((b) => b.pages).map((b) => b.p));
+        v = PT.view(
+          HEAP.b,
+          HEAP.b + heapTop,
+          [...liveBlk.values()].filter((b) => b.pages).map((b) => b.p),
+        );
       } catch {
         v = null;
       } finally {
@@ -2857,6 +2887,15 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         st.n = pending;
         pending = [];
       }
+      if (seenR.length) {
+        st.r = seenR;
+        traceCost += seenR.length * 8;
+        seenR = [];
+      }
+      if (asked) st.q = asked;
+      asked = null;
+      lastX = share(lastX, pins());
+      if (lastX.length) st.x = lastX;
       steps.push(st);
       traceCost += 60 + fr.length * 8;
     }
@@ -4094,20 +4133,46 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         const tok = toks[i++],
           right = ops.length;
         if (p < 2) seal(from);
-        const r = binx(p + 1);
+        let r = binx(p + 1),
+          say;
         if (p >= 2) clash(from, right, tok);
         if (p < 2) {
-          const a = rval(l),
-            b = rval(r);
+          const a = probe ? listen(l) : rval(l),
+            b = probe ? listen(r) : rval(r);
           if (!isScalar(a.t) || !isScalar(b.t)) throw new CErr(`invalid operands to binary ${tok.s}`, tok);
           const x = a.v,
             y = b.v;
           alone(l, r, tok);
-          l = { t: T.int, v: p ? () => (x() && y() ? 1 : 0) : () => (x() || y() ? 1 : 0), c: a.c && b.c };
+          let both = false; // was the right side needed?
+          const yy = probe ? () => ((both = true), y()) : y,
+            v = p ? () => (x() && yy() ? 1 : 0) : () => (x() || yy() ? 1 : 0);
+          l = { t: T.int, v: probe ? () => ((both = false), v()) : v, c: a.c && b.c };
+          if (probe) say = () => `${a.say()} ${tok.s} ${both ? b.say() : "…"}`;
         } else {
           advise(tok.s, l, r, tok);
+          if (probe && CMP[tok.s]) {
+            const a = (l = listen(rval(l))),
+              b = listen(rval(r)),
+              v = b.v;
+            /* the right side may call this function again, which works out the left side anew */
+            r = b.c
+              ? b
+              : {
+                  ...b,
+                  v: () => {
+                    const x = a.x,
+                      y = v();
+                    a.x = x;
+                    return y;
+                  },
+                };
+            say = () => `${worth(a)} ${tok.s} ${worth(b)}`;
+            delete l.say;
+            delete r.say;
+          }
           l = binary(tok.s, l, r, tok);
         }
+        if (say) l.say = say;
         l.o = tok.s;
         l.at = tok;
       }
@@ -4281,9 +4346,15 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         }
         if (s === "!") {
           i++;
-          const e = rval(unary());
+          const e = probe ? listen(unary()) : rval(unary());
           if (!isScalar(e.t)) throw new CErr("wrong type argument to unary '!'", tok);
-          return fold({ t: T.int, v: () => (e.v() ? 0 : 1), c: e.c, not: !e.not });
+          return fold({
+            say: probe ? () => (/ /.test(e.say()) ? `!(${e.say().replace(/^\((.*)\)$/, "$1")})` : `!${e.say()}`) : null,
+            t: T.int,
+            v: () => (e.v() ? 0 : 1),
+            c: e.c,
+            not: !e.not,
+          });
         }
         if (s === "(" && isType(pk())) {
           i++;
@@ -4431,14 +4502,59 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           : area;
       return e;
     };
+    /* a[i]: the page shows i at the element it stands for. vars: the variables it takes to work out where that is */
+    const indexed = (n, vars, a, s, ok) => {
+        if (
+          fn.sites.length < 24 &&
+          !fn.sites.some((q) => q.n === n && q.vars.length === vars.length && q.vars.every((v) => vars.includes(v)))
+        )
+          fn.sites.push({ n, vars, a, s, ok });
+      },
+      /* where every such index points now: [address, bytes, name, ...]. For the running function and the ones that called it. */
+      pins = () => {
+        const out = [],
+          had = new Set(),
+          was = [FP, cur];
+        quiet++;
+        for (let k = frames.length - 1; k >= 0 && had.size < 4; k--) {
+          const f = frames[k];
+          if (had.has(f.fn)) continue;
+          had.add(f.fn);
+          if (!f.fn.def.sites) continue;
+          FP = f.fp;
+          cur = f;
+          for (const q of f.fn.def.sites) {
+            if (
+              !q.vars.every(
+                (v) => v.st != null || (f.v.includes(v) && (v.vla || !isScalar(v.t) || STK.sh[FP - v.off - STK.b])),
+              )
+            )
+              continue;
+            try {
+              const p = q.a();
+              if (typeof p === "number" && q.ok(p)) out.push(p, q.s, q.n);
+            } catch {
+              /* an index that leads nowhere has no place to be shown */
+            }
+          }
+        }
+        quiet--;
+        [FP, cur] = was;
+        return out;
+      };
+    let lastX = EMPTY;
     function postfix(e, from = ops.length, was = -1) {
       for (;;) {
         const tok = tk();
         if (tok.k !== "p") return e;
         if (acc("[")) {
           const right = ops.length,
+            first = i,
             x = expr();
           clash(from, right, tok);
+          const calm = fn && !unread && acts === was && !tok.h && !rval(x).c && words(first, i),
+            base = calm &&
+              calm.length < 15 && [...new Set([...ops.slice(from).map((o) => o.s), ...(e.root ? [e.root] : [])])];
           need("]");
           const n0 = e.t.k === "arr" ? alen(e.t) : null,
             vk = e.t.k === "arr" ? e.t.vn : null;
@@ -4464,6 +4580,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
               path: nm && X.c ? `${nm}[${X.v()}]` : nm ? `${nm}[…]` : "",
               sc: e.sc && X.c,
             });
+            if (base)
+              indexed(calm, base, e.ua, el.s, () => {
+                const i = b2n(idx());
+                return i >= 0 && i < (n0 ?? cur.vn.get(vk));
+              });
             continue;
           }
           p = binary("+", e, x, tok);
@@ -4475,6 +4596,11 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             area: p.reg,
             pure: acts === was,
           });
+          if (base)
+            indexed(calm, base, p.v, p.t.t.s, (a) => {
+              const r = p.reg && p.reg();
+              return !r || (a >= r.lo && a < r.hi);
+            });
         } else if (acc(".")) {
           const n = fieldName();
           if (e.t.k === "ptr" && isAgg(e.t.t))
@@ -4892,7 +5018,8 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
         }
         const e = expr();
         need(")");
-        return e.asn || e.o || e.not || e.lit || e.star ? { ...e, asn: false, o: null, not: false, lit: null } : e;
+        const say = e.say && /^(&&|\|\|)$/.test(e.o) ? () => `(${e.say()})` : e.say;
+        return e.asn || e.o || e.not || e.lit || e.star ? { ...e, asn: false, o: null, not: false, lit: null, say } : e;
       }
       if (t.k !== "id" || (KWS.has(t.s) && t.s !== "_Generic"))
         throw new CErr(`expected expression before '${t.s}'`, t);
@@ -5571,9 +5698,40 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           };
       return { L: S, r, end, last };
     }
+    /* The values that a condition was decided on, such as 3 > 2, for the page to write beside the line. say() gives the text once the
+       condition has been worked out. */
+    let probe = 0,
+      asked = null;
+    const worth = (n) => (n.c ? (n.lit ?? showv(n.t, n.v())) : n.x === undefined ? "?" : showv(n.t, n.x)),
+      listen = (n) => {
+        if (n.say) return n;
+        n = rval(n);
+        if (n.c || !isScalar(n.t)) return { ...n, say: () => worth(n) };
+        const { v, vd } = n,
+          m = { ...n, v: () => (m.x = v()) };
+        if (vd) m.vd = () => (m.x = vd());
+        m.say = () => worth(m);
+        return m;
+      },
+      probed = (f) => {
+        probe++;
+        const e = f();
+        probe--;
+        return e;
+      },
+      /* runs a condition and keeps what it was decided on */
+      decided = (e, l) => {
+        if (e.c || fast) return e.v;
+        const h = listen(e);
+        return () => {
+          const z = h.v();
+          if (!quiet) asked = [l, h.say().slice(0, 80), z ? 1 : 0];
+          return z;
+        };
+      };
     const test = (tok) => {
       need("(");
-      const e0 = expr();
+      const e0 = probed(expr);
       if (e0.asn)
         warn(
           "this condition assigns with '=' instead of comparing with '=='. Add extra parentheses if you mean it",
@@ -5583,7 +5741,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
       need(")");
       if (!isScalar(e.t)) throw new CErr("used non-scalar where a condition is needed", tok);
       fixed = always(e);
-      return e.v;
+      return decided(e, tok.l);
     };
     const always = (e) => (e.c ? (e.v() ? 1 : 0) : null);
     /* for (...); { ... }   The semicolon is the whole body, and what looks like the body runs once. */
@@ -5777,10 +5935,10 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             let k = 1;
             const [, ev] = events(() => {
               if (is(";")) return;
-              const e = rval(expr());
+              const e = rval(probed(expr));
               k = always(e);
               if (!isScalar(e.t)) throw new CErr("used non-scalar where a condition is needed", t);
-              c = e.v;
+              c = decided(e, l);
             });
             need(";");
             const [, ev3] = events(() => {
@@ -6092,6 +6250,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
             labels: new Map(),
             blk: { vars: [], subs: [] },
             inner: [], // the variables of inner blocks
+            sites: [], // the places that use a variable as an index
             ev: [],
             count: 0,
           };
@@ -6114,6 +6273,7 @@ function runC(source, stdin, maxSteps, fast, secs = 20, { open = false, now = Da
           for (const [n, k] of fn.labels) if (!k.def) throw new CErr(`label '${n}' used but not defined`, k.use);
           g.def.body = b;
           g.def.inner = fn.inner;
+          g.def.sites = fn.sites;
           g.def.end = b.end;
           /* As gcc does without optimization or a stack protector: the parameters go below the variables, so that an overflow meets the
              same things at the same distances. Each takes the space of the registers it arrives in, and fills gaps left by the ones before. */

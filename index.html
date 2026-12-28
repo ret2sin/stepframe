@@ -26,6 +26,8 @@
   --next: light-dark(#a34104, #ffa366);
   --nextbg: light-dark(#ffe5d1, #4a2d1b);
   --chg: light-dark(#ffe88a, #665510);
+  --rd: light-dark(#c9ddff, #23406b);
+  --pin: light-dark(#7a35b5, #cfa6ff);
   --ptr: light-dark(#2457c5, #8ab0ff);
   --bad: light-dark(#b01e2b, #ff8f96);
   --badbg: light-dark(#fbe3e4, #46191d);
@@ -1129,6 +1131,61 @@ h3 .ad {
 .chg {
   background: var(--chg);
 }
+.rd {
+  background: var(--rd);
+}
+:is(.v, .cell) s {
+  color: var(--dim);
+}
+.chg s {
+  color: inherit;
+  opacity: 0.7;
+}
+/* the name of an index, such as i, at the element that it stands for */
+.pin {
+  position: absolute;
+  font: 700 12px/16px var(--mono);
+  color: var(--pin);
+  white-space: nowrap;
+}
+.lane {
+  position: relative;
+  height: 17px;
+}
+.lane .pin {
+  transform: translateX(-50%);
+}
+.gu .pin {
+  left: 5px;
+}
+.g .cell.at {
+  box-shadow: inset 0 0 0 2px var(--pin);
+}
+#because {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  height: var(--lh);
+  line-height: calc(var(--lh) - 2px);
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--pane);
+  color: var(--ink);
+  font-size: 12px;
+  white-space: pre;
+  pointer-events: none;
+}
+#because b {
+  margin-left: 9px;
+}
+#because .yes {
+  color: var(--ran);
+}
+#because .no {
+  color: var(--bad);
+}
 .p {
   color: var(--ptr);
 }
@@ -1742,9 +1799,9 @@ kbd {
   <section id="left" aria-label="Code">
     <div id="ed"><div id="edin"><div id="gut"><i class="band ran"></i><i class="band next"></i><div id="nums"></div>
       <svg id="flow" aria-hidden="true"><defs><linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="0" x2="0"><stop offset="0"/><stop offset="1"/></linearGradient></defs><path id="rail"/><circle id="dot" cx="17" r="3.5"/><path id="tip0" d="M0 0L-10 5.5Q-7.5 0 -10 -5.5Z"/><path id="tip" d="M0 0L-10 5.5Q-7.5 0 -10 -5.5Z"/></svg></div><div id="wrap"><i class="band ran"></i><i class="band next"></i><i class="box ran"></i><i class="box next"></i><pre id="wide" aria-hidden="true"></pre><pre id="hl" aria-hidden="true"></pre>
-      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Code" aria-describedby="edhelp"></textarea></div></div></div>
+      <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-label="Code" aria-describedby="edhelp"></textarea><div id="because" aria-hidden="true" hidden></div></div></div></div>
     <span id="edhelp" class="sr">Tab indents. Press Escape, then Tab, to leave the editor. F9 sets a breakpoint on the current line. Control and slash turn lines into comments.</span>
-    <div class="key"><span><b style="background:var(--ran)"></b>Just ran</span><span><b style="background:var(--next)"></b>Runs next</span><span><b style="background:var(--chg)"></b>Changed</span><span><b style="background:var(--ptr);border-radius:50%"></b>Points to</span>
+    <div class="key"><span><b style="background:var(--ran)"></b>Just ran</span><span><b style="background:var(--next)"></b>Runs next</span><span><b style="background:var(--chg)"></b>Changed</span><span><b style="background:var(--rd)"></b>Read</span><span><b style="background:var(--ptr);border-radius:50%"></b>Points to</span>
       <div class="pick"><button id="pick" title="Arrow style" aria-expanded="false" aria-controls="styles">Arrow style</button><div id="styles" role="group" aria-label="Arrow style" hidden></div></div></div>
     <button id="tall" title="Drag to resize. Double-click to reset." aria-label="Resize the output. Use the up and down arrow keys."></button>
     <div class="io"><div class="ioh"><h2 id="outh">Output</h2><label id="argl" hidden title="The words after the name of the program on a command line">Arguments <input type="text" id="args" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="none"></label></div><pre id="out" tabindex="0" role="region" aria-labelledby="outh"></pre></div>
@@ -1794,10 +1851,10 @@ kbd {
   <h3>Credits</h3>
   <p>Inspired by <a href="https://pythontutor.com" target="_blank" rel="noopener">Python Tutor</a>, and not connected with it. Uses <a href="https://github.com/pyodide/pyodide" target="_blank" rel="noopener">Pyodide</a> (MPL 2.0), <a href="https://github.com/python/cpython" target="_blank" rel="noopener">CPython</a> (PSF licence) and <a href="https://github.com/numpy/numpy" target="_blank" rel="noopener">NumPy</a> (BSD licence). <a href="LICENSES.txt" target="_blank">Licence texts</a>. Stepframe <span id="version"></span>, <a id="source" target="_blank" rel="noopener">source code</a>.</p>
 </dialog>
-<script src="examples.js?v=5edfa5e263"></script>
-<script src="layout.js?v=5edfa5e263"></script>
-<script src="history.js?v=5edfa5e263"></script>
-<script src="app.js?v=5edfa5e263"></script>
-<script src="keys.js?v=5edfa5e263"></script>
+<script src="examples.js?v=eb0fe36670"></script>
+<script src="layout.js?v=eb0fe36670"></script>
+<script src="history.js?v=eb0fe36670"></script>
+<script src="app.js?v=eb0fe36670"></script>
+<script src="keys.js?v=eb0fe36670"></script>
 </body>
 </html>
